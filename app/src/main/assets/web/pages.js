@@ -43,7 +43,7 @@ const Pages = window.Pages = {
 
   // ---------- onboarding ----------
   onboard() {
-    Pages.open('', () => `<div class="hero" style="min-height:80vh"><div class="logo"></div><h1>${t('welcomeT')}</h1><p style="color:var(--tx2);max-width:420px">${t('welcomeB')}</p>
+    Pages.open('', () => `<div class="hero" style="min-height:80vh"><div class="logo"></div><h1>${t('welcomeT')}</h1><p style="color:var(--tx2);max-width:420px">${t('welcomeB')}</p><p style="color:var(--tx3);font-size:13px;margin:4px 0 0">${t('dev')}</p>
       <div class="seg" id="obLang">${['ar', 'en', 'de'].map(l => `<button data-l="${l}" class="${S.lang === l ? 'on' : ''}">${I18N[l].name}</button>`).join('')}</div>
       <div style="display:flex;flex-direction:column;gap:10px;width:100%;max-width:360px;margin-top:10px">
       <button class="btn acc" id="obModel" style="justify-content:center;padding:14px">⤓ Gemma 4 E2B · ${fmtBytes(MODELS[0].size)} · ${t('offline')}</button>
@@ -104,7 +104,7 @@ const Pages = window.Pages = {
         ${R.sw('autoUpd', t('autoUpd'))}
         <div class="row tap" id="upd"><div class="lbl">${t('checkUpd')}</div><div class="val">v${esc(inf.version)}</div></div>
       </div>
-      <p style="text-align:center;color:var(--tx3);font-size:12px;margin-top:18px">${t('appName')} v${esc(inf.version)} · ${esc(inf.abi)}</p>`,
+      <p style="text-align:center;color:var(--tx3);font-size:12px;margin-top:18px">${t('appName')} v${esc(inf.version)} · ${esc(inf.abi)}<br>${t('dev')}</p>`,
       root => {
         fmts.font = x => x + 'px'; fmts.temp = x => (+x).toFixed(2);
         bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') N.llmUnload() });
