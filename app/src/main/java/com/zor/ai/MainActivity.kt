@@ -235,6 +235,7 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun sttStart(lang: String, offline: Boolean) = runOnUiThread { voice.sttStart(lang, offline || !online()) }
         @JavascriptInterface fun sttStop() = runOnUiThread { voice.sttStop() }
+        @JavascriptInterface fun ttsConfig(key: String, gVoice: String) { voice.gKey = key; voice.gVoice = gVoice.ifBlank { "Charon" } }
         @JavascriptInterface fun ttsSpeak(id: String, text: String, voiceName: String, rate: Int, engine: String) = voice.speak(id, text, voiceName, rate, engine, online())
         @JavascriptInterface fun ttsStop() = voice.stop()
         @JavascriptInterface fun keepScreen(on: Boolean) = runOnUiThread { if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }

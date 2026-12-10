@@ -11,7 +11,9 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -57,9 +59,8 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2500L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 900L)
             .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         try { r.startListening(i) } catch (t: Throwable) { emit("stt", obj("type", "error", "code", -1)) }
     }
@@ -97,12 +98,14 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
         synth.execute {
             if (g != gen) { done(); return@execute }
             val clean = text.replace(Regex("https?://\\S+"), " ").replace(Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]"), " ")
-                .replace(Regex("[*_#`>|~\\[\\]{}]"), " ").replace(Regex("\\s+"), " ").trim()
+                .replace(Regex("[*_#`>|~\\[\\]{}]"), " ").replace(Regex("[\\u064B-\\u0652\\u0670\\u0640]"), "").replace(Regex("\\s+"), " ").trim()
             if (clean.isEmpty()) { done(); return@execute }
             val arabic = clean.any { it in '\u0600'..'\u06FF' }
             val lang = if (arabic) "ar" else voice.take(2)
             var f: File? = null
-            if (engine == "edge" || (engine == "auto" && online)) f = try { edge(clean, voice, rate) } catch (t: Throwable) { try { Thread.sleep(400); edge(clean, voice, rate) } catch (_: Throwable) { null } }
+            val useG = online && gKey.isNotBlank() && System.currentTimeMillis() > gCool && (engine == "gemini" || engine == "auto")
+            if (useG) f = try { gemini(clean) } catch (t: Throwable) { gCool = System.currentTimeMillis() + 90_000; null }
+            if (f == null && engine != "system" && online) f = try { edge(clean, voice, rate) } catch (t: Throwable) { try { Thread.sleep(400); edge(clean, voice, rate) } catch (_: Throwable) { null } }
             if (g != gen) { done(); return@execute }
             queue.put(Item(g, id, f, clean, lang, rate))
         }
@@ -159,6 +162,36 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     }
 
     private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+
+    @Volatile var gKey = ""
+    @Volatile var gVoice = "Charon"
+    @Volatile private var gCool = 0L
+    private val gHttp by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
+
+    private fun gemini(text: String): File {
+        val body = JSONObject()
+            .put("contents", org.json.JSONArray().put(JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text",
+                "Say this like a real, warm person talking casually, with natural rhythm and emotion. Keep the exact dialect and accent the text is written in:\n$text")))))
+            .put("generationConfig", JSONObject().put("responseModalities", org.json.JSONArray().put("AUDIO"))
+                .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", gVoice)))))
+        val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
+            .header("x-goog-api-key", gKey)
+            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+        val pcm = gHttp.newCall(req).execute().use { r ->
+            if (!r.isSuccessful) throw RuntimeException("gemini ${r.code}")
+            val d = JSONObject(r.body!!.string()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
+                .getJSONArray("parts").getJSONObject(0).getJSONObject("inlineData").getString("data")
+            android.util.Base64.decode(d, android.util.Base64.DEFAULT)
+        }
+        if (pcm.isEmpty()) throw RuntimeException("no audio")
+        val rate = 24000
+        val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        h.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+            .putInt(rate).putInt(rate * 2).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size)
+        val f = File(ctx.cacheDir, "tts_${System.nanoTime()}.wav")
+        f.outputStream().use { it.write(h.array()); it.write(pcm) }
+        return f
+    }
 
     private fun edge(text: String, voice: String, rate: Int, retry: Boolean = true): File {
         val conn = UUID.randomUUID().toString().replace("-", "")

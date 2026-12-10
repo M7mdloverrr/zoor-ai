@@ -424,7 +424,7 @@ function modelMenu() {
 const Voice = {
   on: false, phase: 'idle', buf: '', spoken: 0,
   voiceFor(text) { if (/[\u0600-\u06FF]/.test(text)) return S.voice.ar; return S.lang === 'de' ? S.voice.de : S.voice.en },
-  speakText(txt) { N.ttsStop(); const clean = txt.replace(/```[\s\S]*?```/g, ' ').replace(/<think>[\s\S]*?<\/think>/g, ''); splitSentences(clean).forEach(s => N.ttsSpeak(uid('t'), s, Voice.voiceFor(s), S.voice.rate | 0, S.voice.engine)) },
+  speakText(txt) { N.ttsStop(); ttsCfg(); const clean = txt.replace(/```[\s\S]*?```/g, ' ').replace(/<think>[\s\S]*?<\/think>/g, ''); splitSentences(clean).forEach(s => N.ttsSpeak(uid('t'), s, Voice.voiceFor(s), S.voice.rate | 0, S.voice.engine)) },
   async open() {
     if (!N.micPermission()) { await new Promise(r => { const f = o => { Z.handlers.perm = Z.handlers.perm.filter(x => x !== f); r(o.granted) }; Z.listen('perm', f) }); if (!N.micPermission()) return toast('🎙 ✕') }
     Voice.on = true; $('#voiceUI').classList.remove('hidden'); $('#vModel').textContent = engineLabel(pickEngine()); N.keepScreen(true); Voice.listen();
@@ -439,7 +439,7 @@ const Voice = {
   arm() {
     clearTimeout(Voice.tm);
     const words = Voice.said().split(' ').filter(Boolean).length;
-    Voice.tm = setTimeout(() => { if (!Voice.on || Voice.phase !== 'listening') return; const txt = Voice.said(); if (!txt) return; Voice.acc = Voice.cur = ''; N.sttStop(); Voice.heard(txt) }, words < 5 ? 2600 : 1900);
+    Voice.tm = setTimeout(() => { if (!Voice.on || Voice.phase !== 'listening') return; const txt = Voice.said(); if (!txt) return; Voice.acc = Voice.cur = ''; N.sttStop(); Voice.heard(txt) }, words < 4 ? 1100 : 700);
   },
   async heard(text) {
     if (!text.trim()) return Voice.listen();
@@ -455,7 +455,7 @@ const Voice = {
     const clean = all.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
     const rest = clean.slice(Voice.spoken);
     const parts = splitSentences(rest, !end);
-    for (const p of parts) { Voice.spoken += p.raw; if (p.s.trim()) { Voice.pendingSpeech++; N.ttsSpeak(uid('t'), p.s, Voice.voiceFor(p.s), S.voice.rate | 0, S.voice.engine) } }
+    for (const p of parts) { Voice.spoken += p.raw; if (p.s.trim()) { Voice.pendingSpeech++; ttsCfg(); N.ttsSpeak(uid('t'), p.s, Voice.voiceFor(p.s), S.voice.rate | 0, S.voice.engine) } }
   }
 };
 function splitSentences(text, keepTail = false) {

@@ -81,7 +81,7 @@ const DEFAULTS = {
   lang: null, theme: 'dark', accent: '#8b5cf6', font: 16, haptics: true, hapticStream: true, typing: 'fast',
   engine: 'auto', localModel: null, cloud: { provider: 'zor', model: 'openai' }, gpu: true, ctx: 8192, temp: 0.7,
   name: '', instructions: '', style: 'direct', autoTitle: true, followups: true, learn: true, autoSum: true, maxSteps: 10,
-  voice: { engine: 'auto', ar: 'ar-JO-TaimNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', rate: 0, autoSpeak: false },
+  voice: { engine: 'auto', ar: 'ar-JO-TaimNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', g: 'Charon', rate: 0, autoSpeak: false },
   perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'ask', memory: 'allow' },
   imgProv: 'auto', imgModel: null, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
 };
@@ -91,6 +91,7 @@ if (!S.voice.v2) { if (S.voice.ar === 'ar-SA-HamedNeural') S.voice.ar = 'ar-JO-T
 const saveS = () => KV.set('settings', S);
 const K = window.K = KV.get('keys', {});
 const saveK = () => KV.set('keys', K);
+const ttsCfg = () => { try { N.ttsConfig && N.ttsConfig(K.gemini || '', S.voice.g || 'Charon') } catch {} };
 let MEM = KV.get('memory', []);
 const saveMem = () => KV.set('memory', MEM);
 

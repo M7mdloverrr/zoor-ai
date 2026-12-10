@@ -135,8 +135,7 @@ Today: ${d.toDateString()}. Internet: ${isOnline() ? 'online' : 'OFFLINE (only o
 Write correct, natural, well-spelled text; in Arabic use correct spelling and grammar and never merge or break words.
 Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry with a corrected call or another approach (up to 3 times) without asking the user. Check your code and facts before answering and silently correct mistakes.`;
   if (typeof Voice !== 'undefined' && Voice.on) {
-    const v = S.voice.ar || '', dial = /-(JO|SY|LB)-/.test(v) ? 'Jordanian/Levantine dialect (لهجة أردنية بيضاء)' : /-(AE|KW|SA|QA|BH|OM)-/.test(v) ? 'Gulf dialect (لهجة خليجية بيضاء)' : /-EG-/.test(v) ? 'Egyptian dialect' : 'clear Modern Standard Arabic';
-    s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. When replying in Arabic, speak natural ${dial}.`;
+    s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. Talk like a real human friend, not a machine. Reply in exactly the same dialect the user speaks (Syrian, Jordanian, Gulf, Egyptian, Iraqi, MSA…), using that dialect's everyday words. Never add Arabic diacritics (tashkeel/harakat).`;
   }
   if (S.name) s += `\nUser's name: ${S.name}.`;
   if (S.instructions) s += `\nUser instructions: ${S.instructions}`;

@@ -204,7 +204,9 @@ const Pages = window.Pages = {
   // ---------- voice ----------
   voiceSettings() {
     Pages.open(t('voiceSet'), () => `<div class="list">
-      ${R.seg('voice.engine', t('voiceEngine'), [['auto', 'Auto'], ['edge', 'Neural'], ['system', t('offline')]])}
+      ${R.seg('voice.engine', t('voiceEngine'), [['auto', 'Auto'], ['gemini', 'Gemini'], ['edge', 'Neural'], ['system', t('offline')]])}
+      ${R.sel('voice.g', t('voiceG'), ['Charon', 'Puck', 'Fenrir', 'Orus', 'Kore', 'Aoede', 'Leda', 'Zephyr'].map(v => [v, v]))}
+      <div class="row"><div class="lbl"><small>${t('veG')}</small></div></div>
       <div class="row"><div class="lbl"><small>${t('veAuto')}</small></div></div>
       ${R.sel('voice.ar', t('voiceAr'), VOICES.ar.map(v => [v, vName(v)]))}
       ${R.sel('voice.en', t('voiceEn'), VOICES.en.map(v => [v, vName(v)]))}
@@ -216,7 +218,7 @@ const Pages = window.Pages = {
         fmts['voice.rate'] = x => (x > 0 ? '+' : '') + x + '%';
         bindRows(root);
         const sample = { ar: 'هلا والله، أنا الديري. شو بتحب أساعدك اليوم؟', en: "Hi, I'm Al-Deiri. How can I help you today?", de: 'Hallo, ich bin Al-Deiri. Wie kann ich dir heute helfen?' };
-        $$('[data-tv]', root).forEach(b => b.onclick = () => { const l = b.dataset.tv; N.ttsStop(); N.ttsSpeak(uid('t'), sample[l], S.voice[l], S.voice.rate | 0, S.voice.engine) });
+        $$('[data-tv]', root).forEach(b => b.onclick = () => { const l = b.dataset.tv; N.ttsStop(); ttsCfg(); N.ttsSpeak(uid('t'), sample[l], S.voice[l], S.voice.rate | 0, S.voice.engine) });
         $('#vgo', root).onclick = () => { Pages.back(); Voice.open() };
       });
   },
