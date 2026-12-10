@@ -188,7 +188,7 @@ async function runTool(call, view) {
   const tool = TOOLS.find(x => x.name === call.name);
   if (!tool) return `unknown tool ${call.name}`;
   if (tool.g && S.perms[tool.g] === 'off') return 'tool disabled by user';
-  if (tool.net && !isOnline() && tool.name !== 'deploy_project') return 'offline: this tool needs internet';
+  if (tool.net && !isOnline() && tool.name !== 'deploy_project' && !(tool.name === 'generate_image' && curImgModel())) return 'offline: this tool needs internet';
   if (tool.g && S.perms[tool.g] === 'ask') { const ok = await view.askPerm(tool, call.args); if (!ok) return 'user denied permission' }
   try { const r = await tool.run(call.args || {}, view); return typeof r === 'string' ? r : JSON.stringify(r) }
   catch (e) { return 'error: ' + (e.message || e) }
@@ -256,7 +256,28 @@ function phoneTool(a) {
 
 // ---------- media ----------
 let IMG_LAST = 0;
-async function genImage(prompt, { w = 1024, h = 1024, seed = Math.floor(Math.random() * 1e9), onWait = () => {} } = {}) {
+async function genLocalImage(prompt, { w, h, seed, onP = () => {} }) {
+  const m = curImgModel(); if (!m) throw new Error(t('noImgModel'));
+  const sc = 512 / Math.max(w, h), r64 = x => Math.max(256, Math.round(x * sc / 64) * 64);
+  const rel = `workspace/media/img_${Date.now()}_${seed % 1000}.png`;
+  N.fsMkdir('workspace/media'); N.llmUnload();
+  let tick = 0; onP(0.05);
+  await new Promise((res, rej) => {
+    const id = uid('i');
+    Z.waiters[id] = (ev, o) => {
+      if (ev !== 'img') return;
+      if (o.type === 'progress') {
+        if (o.stage === 'denoise') onP(0.2 + 0.65 * o.step / o.steps);
+        else if (o.stage === 'sample') { const t0 = Date.now(); clearInterval(tick); tick = setInterval(() => onP(0.2 + 0.64 * (1 - Math.exp(-(Date.now() - t0) / 20000))), 1000) }
+        else if (o.stage === 'decode') { clearInterval(tick); onP(0.9) }
+      } else { clearInterval(tick); delete Z.waiters[id]; o.type === 'done' ? res() : rej(new Error(o.error)) }
+    };
+    N.localImage(id, modelPath(m), prompt.slice(0, 700), m.img.neg || '', r64(w), r64(h), m.img.steps, m.img.cfg, seed % 2147483647, !!m.img.fast, rel);
+  });
+  return rel;
+}
+async function genImage(prompt, { w = 1024, h = 1024, seed = Math.floor(Math.random() * 1e9), onWait = () => {}, onP = () => {} } = {}) {
+  if (S.imgProv === 'local' || (!isOnline() && curImgModel())) return genLocalImage(prompt, { w, h, seed, onP });
   if (!isOnline()) throw new Error(t('needOnline'));
   const rel = `workspace/media/img_${Date.now()}_${seed % 1000}.jpg`;
   N.fsMkdir('workspace/media');
@@ -282,12 +303,45 @@ async function genImage(prompt, { w = 1024, h = 1024, seed = Math.floor(Math.ran
 async function toolImage(a, view) {
   const step = view.step('generate_image', a.prompt);
   try {
-    const path = await genImage(a.prompt || '', { w: +a.width || 1024, h: +a.height || 1024, onWait: s => step.label('generate image · ' + s + 's') });
+    const path = await genImage(a.prompt || '', { w: +a.width || 1024, h: +a.height || 1024, onWait: s => step.label('generate image · ' + s + 's'), onP: p => { step.progress(p); step.label('generate image · ' + t('offline') + ' ' + Math.round(p * 100) + '%') } });
     step.ok(); view.card({ type: 'image', path, prompt: a.prompt });
     return 'image created and shown to the user: ' + path;
   } catch (e) { step.fail(e.message); throw e }
 }
-async function genVideo(prompt, scenes = 4, onP = () => {}, onWait = () => {}) {
+// real text-to-video (LTX-Video on a free Hugging Face ZeroGPU Space)
+const VIDEO_SPACE = 'https://lightricks-ltx-video-distilled.hf.space';
+async function genVideoAI(prompt, onP = () => {}, onWait = () => {}) {
+  const H = VIDEO_SPACE, auth = K.hf ? { Authorization: 'Bearer ' + K.hf } : {};
+  const cfg = await getJSON(H + '/config', auth);
+  if (cfg.status !== 200 || !cfg.data) throw new Error('video service unavailable (' + cfg.status + ')');
+  const deps = cfg.data.dependencies || [];
+  const di = deps.findIndex(d => d.api_name === 'text_to_video');
+  if (di < 0) throw new Error('video service changed');
+  const fn = deps[di].id ?? di, sh = Math.random().toString(36).slice(2, 12);
+  const data = [prompt.slice(0, 900), 'worst quality, inconsistent motion, blurry, jittery, distorted, watermark, text', null, null, 480, 832, 'text-to-video', 5, 9, Math.floor(Math.random() * 4e9), true, 1, true];
+  const j = await sendJSON('POST', H + '/gradio_api/queue/join', { data, fn_index: fn, session_hash: sh, event_data: null, trigger_id: null }, auth);
+  if (j.status !== 200) throw new Error('video service busy (' + j.status + ')');
+  let result = null, err = null;
+  const sid = uid('h');
+  await http('GET', H + '/gradio_api/queue/data?session_hash=' + sh, { headers: auth, mode: 'sse', id: sid, onLine: l => {
+    if (!l.startsWith('data:')) return;
+    const m = jparse(l.slice(5), {});
+    if (m.msg === 'estimation' && m.rank_eta > 3) onWait(Math.round(m.rank_eta));
+    else if (m.msg === 'progress' && m.progress_data && m.progress_data[0]) { const p = m.progress_data[0]; onP(p.length ? p.index / p.length : (p.progress || 0) * 0.9) }
+    else if (m.msg === 'process_completed') {
+      const v = m.success && m.output && m.output.data && m.output.data[0];
+      if (v && (v.video || v).url) result = (v.video || v).url; else err = (m.output && m.output.error) || m.title || 'video failed';
+    }
+  } }).catch(e => { if (!result && !err) err = e.message });
+  if (!result) throw new Error(String(err || 'video failed').slice(0, 200));
+  const rel = `workspace/media/vid_${Date.now()}.mp4`;
+  N.fsMkdir('workspace/media');
+  const r = await http('GET', result, { headers: auth, mode: 'file:' + N.fsAbs(rel) });
+  if (r.status !== 200 || (r.size || 0) < 5000) { N.fsDelete(rel); throw new Error('video download failed (' + r.status + ')') }
+  onP(1);
+  return rel;
+}
+async function genSlideshow(prompt, scenes = 4, onP = () => {}, onWait = () => {}) {
   const shots = ['establishing wide shot', 'medium shot, motion', 'close-up detail', 'dramatic angle, cinematic lighting', 'final wide shot, golden light', 'aerial view'];
   const seed = Math.floor(Math.random() * 1e8);
   const n = Math.max(2, Math.min(6, +scenes || 4));
@@ -304,10 +358,18 @@ async function genVideo(prompt, scenes = 4, onP = () => {}, onWait = () => {}) {
   });
   return out;
 }
+async function genVideo(prompt, scenes, onP, onWait) {
+  try { return { path: await genVideoAI(prompt, onP, onWait), ai: true } }
+  catch (e) { console.warn('ai video', e); onP(0); return { path: await genSlideshow(prompt, scenes || 3, onP, onWait), ai: false, why: e.message } }
+}
 async function toolVideo(a, view) {
+  if (!isOnline()) throw new Error(t('videoOffline'));
   const step = view.step('generate_video', a.prompt);
-  try { const path = await genVideo(a.prompt || '', a.scenes || 3, p => { step.progress(p); step.label('generate video · ' + Math.round(p * 100) + '%') }, s => step.label('generate video · ' + s + 's')); step.ok(); view.card({ type: 'video', path, prompt: a.prompt }); return 'video created and shown to the user: ' + path }
-  catch (e) { step.fail(e.message); throw e }
+  try {
+    const r = await genVideo(a.prompt || '', a.scenes, p => { step.progress(p); step.label('generate video · ' + Math.round(p * 100) + '%') }, s => step.label('generate video · ' + s + 's'));
+    step.ok(); view.card({ type: 'video', path: r.path, prompt: a.prompt, note: r.ai ? t('videoNote') : t('videoFallback') });
+    return (r.ai ? 'video created' : 'AI video service unavailable (' + r.why + '); animated slideshow created') + ' and shown to the user: ' + r.path;
+  } catch (e) { step.fail(e.message); throw e }
 }
 
 // ================= website builder (one prompt -> live site) =================
@@ -342,8 +404,11 @@ const mediaIntent = s => {
   if (/(image|picture|photo|pic\b|drawing|illustration|wallpaper|logo|portrait|صورة|صوره|صور|رسمة|رسمه|لوحة|خلفية|شعار|bild|foto|zeichnung|grafik|illustration|hintergrund|logo)/i.test(s)) return 'generate_image';
   return null;
 };
-async function mediaPrompt(text, e) {
-  const sys = 'Rewrite the request as one detailed English prompt for an AI image generator: subject, setting, style, lighting, camera. Keep proper names and places. Output only the prompt.';
+async function mediaPrompt(text, e, kind = 'image') {
+  const sys = kind === 'video'
+    ? 'Rewrite the request as one detailed English prompt for an AI video generator: subject, what moves and how (actions, motion), setting, camera movement, lighting, style. Keep proper names and places. Output only the prompt.'
+    : 'Rewrite the request as one detailed English prompt for an AI image generator: subject, setting, style, lighting, camera. Keep proper names and places. Output only the prompt.';
+  if (!isOnline() && !/[^\x00-\x7F\u00C0-\u024F]/.test(text)) return text.replace(/^\s*(please\s+)?(create|make|generate|draw|erstelle|mache?|generiere|zeichne)\s+(me\s+|mir\s+)?(an?\s+|ein(e|en)?\s+)?(image|picture|photo|bild|foto)\s+(of|von|vom|with|mit)?\s*/i, '') || text;
   try {
     const cloudP = provById(S.cloud.provider);
     const eng = isOnline() && provReady(cloudP) ? { type: 'cloud', prov: cloudP, model: S.cloud.model || cloudP.models[0] } : e;
@@ -535,9 +600,10 @@ async function agentTurn(chat, userText, images, view) {
   const mi = !images.length && mediaIntent(userText);
   if (mi && S.perms.media !== 'off') {
     chat.ctx.push({ role: 'user', text: userText });
-    if (!isOnline()) { view.error(t('mediaOffline')); chat.ctx.push({ role: 'assistant', text: t('mediaOffline') }); return { engine: e } }
+    const offMsg = mi === 'generate_video' ? t('videoOffline') : t('mediaOffline');
+    if (!isOnline() && (mi === 'generate_video' || !curImgModel())) { view.error(offMsg); chat.ctx.push({ role: 'assistant', text: offMsg }); return { engine: e } }
     view.status(t('working'));
-    const prompt = await mediaPrompt(userText, e);
+    const prompt = await mediaPrompt(userText, e, mi === 'generate_video' ? 'video' : 'image');
     view.status('');
     const out = await runTool({ name: mi, args: { prompt } }, view);
     if (/^(error|user denied|offline)/.test(out)) view.error(out.replace(/^error:\s*/, ''));

@@ -17,7 +17,7 @@ if (!HAS_N) {
     llmLoad(){ setTimeout(()=>Z.on('llm',{type:'error',error:'no native'}),50) }, llmChat(id){ setTimeout(()=>Z.on('llmdone',{id,error:'no_model'}),50) }, llmStop(){}, llmUnload(){}, llmState(){ return '{}' },
     linuxState(){ return JSON.stringify({installed:false}) }, linuxInstall(){}, linuxReset(){}, sh(id){ setTimeout(()=>Z.on('sh',{id,out:'(browser) no linux',code:1}),50) }, termStart(){}, termWrite(){}, termKill(){},
     micPermission(){ return false }, sttStart(){}, sttStop(){}, ttsSpeak(id){ setTimeout(()=>Z.on('tts',{type:'idle'}),300) }, ttsStop(){}, keepScreen(){},
-    saveToGallery(){ return true }, makeVideo(id){ setTimeout(()=>Z.on('vid',{id,type:'error',error:'browser'}),50) }, updateInstall(){}, pick(){}, openUrl(u){ window.open(u) }, copy(s){ navigator.clipboard?.writeText(s) }, share(){}, setBars(){}, phone(){ return 'ok' }, exit(){}
+    saveToGallery(){ return true }, makeVideo(id){ setTimeout(()=>Z.on('vid',{id,type:'error',error:'browser'}),50) }, localImage(id){ setTimeout(()=>Z.on('img',{id,type:'error',error:'browser'}),50) }, localImageStop(){}, updateInstall(){}, pick(){}, openUrl(u){ window.open(u) }, copy(s){ navigator.clipboard?.writeText(s) }, share(){}, setBars(){}, phone(){ return 'ok' }, exit(){}
   };
 }
 
@@ -64,7 +64,7 @@ const DEFAULTS = {
   name: '', instructions: '', style: 'direct', autoTitle: true, followups: true, learn: true, autoSum: true, maxSteps: 10,
   voice: { engine: 'auto', ar: 'ar-SA-HamedNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', rate: 5, autoSpeak: false },
   perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'ask', memory: 'allow' },
-  imgProv: 'auto', autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
+  imgProv: 'auto', imgModel: null, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
 };
 const S = window.S = Object.assign(structuredClone(DEFAULTS), KV.get('settings', {}));
 for (const k of ['voice', 'perms', 'cloud', 'tools']) S[k] = Object.assign(structuredClone(DEFAULTS[k]), S[k] || {});
@@ -122,9 +122,14 @@ const MODELS = [
   { id: 'qwen25-15b', name: 'Qwen 2.5 1.5B', org: 'Alibaba', repo: 'litert-community/Qwen2.5-1.5B-Instruct', file: 'Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.litertlm', size: 1597922856, ctx: 4096, tags: [], d: { en: 'Light and reliable.', ar: 'خفيف وموثوق.', de: 'Leicht und zuverlässig.' } },
   { id: 'qwen3-06b', name: 'Qwen3 0.6B', org: 'Alibaba', repo: 'litert-community/Qwen3-0.6B', file: 'Qwen3-0.6B.litertlm', size: 613722264, ctx: 4096, tags: ['fastest'], d: { en: 'Smallest. For quick tests.', ar: 'الأصغر، للتجربة السريعة.', de: 'Das kleinste, zum Testen.' } }
 ];
+const IMG_MODELS = [
+  { id: 'sd-turbo', name: 'SD Turbo', org: 'Stability AI', repo: 'Green-Sky/SD-Turbo-GGUF', file: 'sd_turbo-f16-q8_0.gguf', size: 2023745376, img: { steps: 2, cfg: 1, fast: true }, tags: ['fastest', 'offline'], d: { en: 'Offline pictures in seconds (1–2 steps).', ar: 'صور بدون إنترنت خلال ثوانٍ.', de: 'Offline-Bilder in Sekunden.' } },
+  { id: 'sd15', name: 'Stable Diffusion 1.5', org: 'Stability AI', repo: 'second-state/stable-diffusion-v1-5-GGUF', file: 'stable-diffusion-v1-5-pruned-emaonly-Q4_0.gguf', size: 1566768416, img: { steps: 20, cfg: 7, neg: 'blurry, low quality, deformed, watermark, text' }, tags: ['offline'], d: { en: 'Classic offline model, more detail, slower.', ar: 'نموذج كلاسيكي بدون إنترنت، تفاصيل أكثر وأبطأ.', de: 'Klassisches Offline-Modell, mehr Details, langsamer.' } }
+];
 const modelPath = m => `models/${m.file}`;
 const modelReady = m => N.fsExists(modelPath(m));
 const downloadedModels = () => MODELS.filter(modelReady);
+const curImgModel = () => IMG_MODELS.find(m => m.id === S.imgModel && modelReady(m)) || IMG_MODELS.find(modelReady) || null;
 const curLocal = () => MODELS.find(m => m.id === S.localModel && modelReady(m)) || downloadedModels()[0] || null;
 
 // ---------- cloud providers (OpenAI compatible) ----------

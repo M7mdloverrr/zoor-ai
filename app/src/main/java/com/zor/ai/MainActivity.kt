@@ -240,6 +240,9 @@ class MainActivity : Activity() {
         @JavascriptInterface fun keepScreen(on: Boolean) = runOnUiThread { if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 
         @JavascriptInterface fun saveToGallery(p: String, mime: String): Boolean = media.saveToGallery(safe(p), mime)
+        @JavascriptInterface fun localImage(id: String, model: String, prompt: String, neg: String, w: Int, h: Int, steps: Int, cfg: Double, seed: Long, fast: Boolean, out: String) =
+            media.localImage(id, safe(model), prompt, neg, w, h, steps, cfg, seed, fast, safe(out))
+        @JavascriptInterface fun localImageStop() = media.localImageStop()
         @JavascriptInterface fun makeVideo(id: String, images: String, out: String, secs: Double, w: Int, h: Int) {
             val a = JSONArray(images); val files = (0 until a.length()).map { safe(a.getString(it)) }
             media.makeVideo(id, files, safe(out), secs, w, h)

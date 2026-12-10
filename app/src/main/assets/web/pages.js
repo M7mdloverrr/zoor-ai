@@ -121,20 +121,25 @@ const Pages = window.Pages = {
   models() {
     Pages.open(t('models'), () => {
       const inf = info(); const cur = curLocal();
-      return `<p style="color:var(--tx2);font-size:13px;margin:4px 4px 10px">${t('noModel').split('.')[1] || ''} RAM ${fmtBytes(inf.ram)} · ${t('storage')} ${fmtBytes(inf.free)}</p><div class="list">` + MODELS.map(m => {
+      const row = m => {
         const ready = modelReady(m); const d = DL[m.id];
         const pct = d && d.total ? d.got / d.total : 0;
+        const inUse = m.img ? (curImgModel() || {}).id === m.id : cur && cur.id === m.id;
         return `<div class="row" data-m="${m.id}" style="flex-wrap:wrap"><div class="lbl"><b>${m.name}</b> <small>${m.org} · ${fmtBytes(m.size)}${m.vision ? ' · 👁 ' + t('vision') : ''}<br>${esc(m.d[S.lang] || m.d.en)}</small>${m.tags.map(x => `<span class="tag ${x === 'recommended' ? 'acc' : ''}">${t(x)}</span>`).join('')}</div>
-        <div style="display:flex;gap:6px;align-items:center">${ready ? (cur && cur.id === m.id ? `<span class="tag acc">${t('inUse')}</span>` : `<button class="btn" data-a="use">${t('use')}</button>`) + `<button class="btn red" data-a="rm">✕</button>` : d ? `<button class="btn" data-a="cancel">${Math.round(pct * 100)}% ✕</button>` : `<button class="btn acc" data-a="dl">⤓ ${t('download')}</button>`}</div>
+        <div style="display:flex;gap:6px;align-items:center">${ready ? (inUse ? `<span class="tag acc">${t('inUse')}</span>` : `<button class="btn" data-a="use">${t('use')}</button>`) + `<button class="btn red" data-a="rm">✕</button>` : d ? `<button class="btn" data-a="cancel">${Math.round(pct * 100)}% ✕</button>` : `<button class="btn acc" data-a="dl">⤓ ${t('download')}</button>`}</div>
         ${d ? `<div style="width:100%"><div class="bar"><i style="width:${pct * 100}%"></i></div><small style="color:var(--tx3);font-size:12px">${fmtBytes(d.got)} / ${fmtBytes(d.total || m.size)} ${d.speed ? '· ' + fmtBytes(d.speed) + '/s' : ''}</small></div>` : ''}</div>`;
-      }).join('') + `</div><p style="color:var(--tx3);font-size:12px;margin:12px 4px">Hugging Face · litert-community · LiteRT-LM (GPU/CPU)</p>`;
+      };
+      return `<p style="color:var(--tx2);font-size:13px;margin:4px 4px 10px">${t('noModel').split('.')[1] || ''} RAM ${fmtBytes(inf.ram)} · ${t('storage')} ${fmtBytes(inf.free)}</p><div class="list">` + MODELS.map(row).join('') + `</div><p style="color:var(--tx3);font-size:12px;margin:12px 4px">Hugging Face · litert-community · LiteRT-LM (GPU/CPU)</p>
+        <div class="sec">🎨 ${t('imgModels')}</div><div class="list">` + IMG_MODELS.map(row).join('') + `</div><p style="color:var(--tx3);font-size:12px;margin:12px 4px">stable-diffusion.cpp (CPU) · ${t('imgModelsNote')}</p>`;
     }, root => {
       root.onclick = ev => {
-        const b = ev.target.closest('[data-a]'); if (!b) return; const m = MODELS.find(x => x.id === b.closest('[data-m]').dataset.m); haptic();
+        const b = ev.target.closest('[data-a]'); if (!b) return; const m = MODELS.concat(IMG_MODELS).find(x => x.id === b.closest('[data-m]').dataset.m); haptic();
         const a = b.dataset.a;
         if (a === 'dl') startDownload(m);
         if (a === 'cancel') { N.downloadCancel(DL[m.id].id); delete DL[m.id]; Pages.refresh() }
+        if (a === 'use' && m.img) { S.imgModel = m.id; saveS(); Pages.refresh(); return }
         if (a === 'use') { S.localModel = m.id; if (S.engine === 'cloud') S.engine = 'auto'; saveS(); Pages.refresh(); refreshChip(); loadLocal(m).then(o => toast(`${t('loaded')} · ${o.backend || ''}`)).catch(e => toast(e.message, 4000)) }
+        if (a === 'rm' && m.img) { if (!confirm(`${t('remove')} ${m.name}?`)) return; N.fsDelete(modelPath(m)); if (S.imgModel === m.id) { S.imgModel = null; saveS() } Pages.refresh(); return }
         if (a === 'rm') { if (!confirm(`${t('remove')} ${m.name}?`)) return; if (llmState.file === N.fsAbs(modelPath(m))) N.llmUnload(); N.fsDelete(modelPath(m)); if (S.localModel === m.id) { S.localModel = null; saveS() } Pages.refresh(); refreshChip() }
       };
     });
@@ -157,7 +162,7 @@ const Pages = window.Pages = {
         <div class="row" style="flex-wrap:wrap;gap:8px"><div class="lbl"><b>Hugging Face</b> <small>${t('imgProv')} (FLUX)</small></div><button class="btn" data-link="https://huggingface.co/settings/tokens">${t('getToken')}</button><input type="password" data-k="hf" placeholder="hf_…" value="${esc(K.hf || '')}"></div>
         <div class="row" style="flex-direction:column;align-items:stretch;gap:6px"><div class="lbl"><b>${t('custom')}</b><small>http://192.168.1.10:11434/v1 (Ollama) · LM Studio</small></div><input data-k="customUrl" placeholder="Base URL" value="${esc(K.customUrl || '')}"><input type="password" data-k="customKey" placeholder="${t('key')}" value="${esc(K.customKey || '')}"><input data-k="customModel" placeholder="${t('model')}" value="${esc(K.customModel || '')}"></div>
       </div>
-      <div class="sec">${t('imgProv')}</div><div class="list">${R.seg('imgProv', t('imgProv'), [['auto', 'Auto'], ['free', 'Free'], ['pollen', 'Pollinations'], ['hf', 'FLUX (HF)']])}</div>`,
+      <div class="sec">${t('imgProv')}</div><div class="list">${R.seg('imgProv', t('imgProv'), [['auto', 'Auto'], ['free', 'Free'], ['pollen', 'Pollinations'], ['hf', 'FLUX (HF)'], ['local', t('offline')]])}</div>`,
       root => {
         bindRows(root);
         $$('[data-link]', root).forEach(b => b.onclick = () => N.openUrl(b.dataset.link));
@@ -349,7 +354,7 @@ function startDownload(m) {
   Z.waiters[id] = (ev, o) => {
     if (ev !== 'dl') return;
     if (o.type === 'progress') { const now = performance.now(); if (now - d.t > 1000) { d.speed = (o.got - d.g0) / ((now - d.t) / 1000); d.t = now; d.g0 = o.got } d.got = o.got; d.total = o.total || m.size; if (stack.length && $('#pageTitle').textContent === t('models')) updateDlRow(m, d) }
-    else { delete Z.waiters[id]; delete DL[m.id]; if (o.type === 'done') { toast(`${m.name} · ${t('downloaded')}`); haptic('success'); if (!S.localModel) { S.localModel = m.id; saveS() } refreshChip() } else if (o.error !== 'cancelled') toast(`${m.name}: ${o.error}`, 5000); if (stack.length && $('#pageTitle').textContent === t('models')) Pages.refresh() }
+    else { delete Z.waiters[id]; delete DL[m.id]; if (o.type === 'done') { toast(`${m.name} · ${t('downloaded')}`); haptic('success'); if (m.img) { if (!S.imgModel) { S.imgModel = m.id; saveS() } } else if (!S.localModel) { S.localModel = m.id; saveS() } refreshChip() } else if (o.error !== 'cancelled') toast(`${m.name}: ${o.error}`, 5000); if (stack.length && $('#pageTitle').textContent === t('models')) Pages.refresh() }
   };
   toast(`${t('downloading')} ${m.name}`);
   if (stack.length && $('#pageTitle').textContent === t('models')) Pages.refresh();

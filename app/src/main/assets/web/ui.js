@@ -76,7 +76,7 @@ function cardEl(c) {
     $('img', d).onload = () => toEnd();
     $('img', d).onclick = () => Pages.viewMedia(c.path);
   } else if (c.type === 'video') {
-    d.innerHTML = `<div class="media"><video src="${abs}" controls playsinline loop autoplay muted></video></div><div class="cb" style="padding-top:12px"><button class="btn" data-a="save">⤓ ${t('saveGallery')}</button><small style="color:var(--tx3);font-size:12px">${t('videoNote')}</small></div>`;
+    d.innerHTML = `<div class="media"><video src="${abs}" controls playsinline loop autoplay muted></video></div><div class="cb" style="padding-top:12px"><button class="btn" data-a="save">⤓ ${t('saveGallery')}</button><small style="color:var(--tx3);font-size:12px">${esc(c.note || t('videoNote'))}</small></div>`;
   } else if (c.type === 'site') {
     const meta = jparse(N.fsRead(`workspace/sites/${c.slug}/zor.json`), {});
     const url = c.url || meta.url;

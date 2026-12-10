@@ -38,6 +38,57 @@ class Media(private val ctx: Context, private val emit: (String, JSONObject) -> 
         true
     } catch (_: Throwable) { false }
 
+    @Volatile private var sdProc: Process? = null
+
+    /** Offline text-to-image with stable-diffusion.cpp (bundled as libsdcli.so). */
+    fun localImage(id: String, model: File, prompt: String, neg: String, w: Int, h: Int, steps: Int, cfg: Double, seed: Long, fast: Boolean, out: File) = thread {
+        try {
+            require(model.exists()) { "model not downloaded" }
+            sdProc?.destroy()
+            val exe = File(ctx.applicationInfo.nativeLibraryDir, "libsdcli.so")
+            require(exe.exists()) { "image engine missing" }
+            out.parentFile?.mkdirs(); out.delete()
+            val cores = Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
+            val cmd = mutableListOf(exe.path, "-m", model.path, "-p", prompt, "-W", "$w", "-H", "$h", "--steps", "$steps",
+                "--cfg-scale", "$cfg", "-s", "$seed", "--sampling-method", "euler_a", "-t", "$cores", "-o", out.path)
+            if (neg.isNotBlank()) cmd += listOf("-n", neg)
+            if (fast) {
+                val tae = File(ctx.filesDir, "sd/taesd.safetensors")
+                if (!tae.exists()) { tae.parentFile?.mkdirs(); ctx.assets.open("sd/taesd.safetensors").use { i -> tae.outputStream().use { o -> i.copyTo(o) } } }
+                cmd += listOf("--taesd", tae.path)
+            }
+            val p = ProcessBuilder(cmd).redirectErrorStream(true).directory(ctx.cacheDir).start()
+            sdProc = p
+            val tail = StringBuilder()
+            val re = Regex("(\\d+)/(\\d+)\\s*-")
+            val buf = StringBuilder()
+            var last = -1
+            p.inputStream.bufferedReader().use { r ->
+                while (true) {
+                    val c = r.read(); if (c < 0) break
+                    if (c == '\r'.code || c == '\n'.code) {
+                        val line = buf.toString(); buf.setLength(0)
+                        if (line.isBlank()) continue
+                        tail.append(line).append('\n'); if (tail.length > 4000) tail.delete(0, tail.length - 4000)
+                        val m = re.findAll(line).lastOrNull()
+                        if (m != null) {
+                            val a = m.groupValues[1].toInt(); val b = m.groupValues[2].toInt().coerceAtLeast(1)
+                            val pct = a * 100 / b
+                            if (pct != last) { last = pct; emit("img", obj("id", id, "type", "progress", "step", a, "steps", b, "stage", if (b == steps) "denoise" else "load")) }
+                        } else if (line.contains("sampling started")) emit("img", obj("id", id, "type", "progress", "stage", "sample"))
+                        else if (line.contains("sample completed") || line.contains("decod", true)) emit("img", obj("id", id, "type", "progress", "stage", "decode"))
+                    } else buf.append(c.toChar())
+                }
+            }
+            val code = p.waitFor(); sdProc = null
+            if (code == 0 && out.exists() && out.length() > 1000) emit("img", obj("id", id, "type", "done", "size", out.length()))
+            else emit("img", obj("id", id, "type", "error", "error", if (code == 143 || code == 137) "cancelled" else tail.lines().filter { it.isNotBlank() }.takeLast(3).joinToString(" ").take(300).ifBlank { "exit $code" }))
+        } catch (t: Throwable) {
+            emit("img", obj("id", id, "type", "error", "error", t.message ?: t.toString()))
+        }
+    }
+    fun localImageStop() { sdProc?.destroy() }
+
     /** Builds an MP4 from still images with slow zoom/pan and cross-fades (fully on-device). */
     fun makeVideo(id: String, images: List<File>, out: File, secsPer: Double, w: Int, h: Int) = thread {
         try {
