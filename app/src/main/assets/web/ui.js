@@ -184,7 +184,8 @@ function liveView(m, el) {
       const s = { k: 'step', name, label: label ? `${name.replace(/_/g, ' ')} · ${String(label).slice(0, 60)}` : name.replace(/_/g, ' '), st: 'run' };
       m.segs.push(s); let e = stepEl(s); box.append(e); toEnd(); haptic();
       const re = () => { const n = stepEl(s); e.replaceWith(n); e = n };
-      return { ok(out) { s.st = 'ok'; if (out) s.out = out; s.p = 0; re(); haptic('success') }, fail(err) { s.st = 'bad'; s.out = err; s.p = 0; re(); haptic('error') }, progress(p) { s.p = p; const b = $('.bar', e); if (b) { b.style.display = ''; $('i', b).style.width = (p * 100) + '%' } }, label(l) { s.label = l; const x = $('.sl', e); if (x) x.textContent = l } };
+      const l0 = s.label;
+      return { ok(out) { s.st = 'ok'; s.label = l0; if (out) s.out = out; s.p = 0; re(); haptic('success') }, fail(err) { s.st = 'bad'; s.out = err; s.p = 0; re(); haptic('error') }, progress(p) { s.p = p; const b = $('.bar', e); if (b) { b.style.display = ''; $('i', b).style.width = (p * 100) + '%' } }, label(l) { s.label = l; const x = $('.sl', e); if (x) x.textContent = l } };
     },
     card(c) { rmDots(); if (seg) v.commitText(seg.t); const s = { k: 'card', c }; m.segs.push(s); const e = cardEl(c); box.append(e); toEnd(); return e },
     error(msg) { rmDots(); m.segs.push({ k: 'err', t: msg }); const x = document.createElement('div'); x.className = 'err'; x.textContent = '⚠ ' + msg; box.append(x); toEnd() },
