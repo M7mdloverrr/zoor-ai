@@ -170,9 +170,9 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     private val gHttp by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
 
     private fun gemini(text: String): File {
-        val body = JSONObject()
+        fun body(m: String) = JSONObject()
             .put("contents", org.json.JSONArray().put(JSONObject().put("parts", org.json.JSONArray().put(JSONObject().put("text",
-                "Say this like a real, warm person talking casually, with natural rhythm and emotion. Keep the exact dialect and accent the text is written in:\n$text")))))
+                if (m.startsWith("gemini-2.5")) "Say this like a real, warm person talking casually, with natural rhythm and emotion. Keep the exact dialect and accent the text is written in:\n$text" else "[warm, casual, natural, human, same dialect as the text] $text")))))
             .put("generationConfig", JSONObject().put("responseModalities", org.json.JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", gVoice)))))
         var pcm = ByteArray(0)
@@ -180,7 +180,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
         for (m in listOf(gModel, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts").distinct()) {
             val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
                 .header("x-goog-api-key", gKey)
-                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+                .post(body(m).toString().toRequestBody("application/json".toMediaType())).build()
             val ok = try {
                 gHttp.newCall(req).execute().use { r ->
                     if (!r.isSuccessful) false else {

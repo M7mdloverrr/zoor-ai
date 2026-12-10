@@ -13,6 +13,12 @@ function pickEngine(needVision = false) {
   const local = m ? { type: 'local', model: m } : null;
   if (S.engine === 'cloud' && cloudOk) return cloud;
   if (S.engine === 'local') return local;
+  if (S.engine === 'auto' && online) {
+    const ks = PROVIDERS.filter(q => !q.nokey && provReady(q) && !(badProv[q.id] > Date.now()) && (!needVision || q.vision));
+    const q = ks.find(x => x.id === p.id) || ks[0];
+    if (q) return { type: 'cloud', prov: q, model: q.id === p.id && S.cloud.model ? S.cloud.model : q.custom ? K.customModel || 'model' : (K['models_' + q.id] || q.models)[0] };
+    if (!needVision || !local || !local.model.vision) return { type: 'cloud', prov: PROVIDERS[0], model: PROVIDERS[0].models[0] };
+  }
   if (needVision && local && !local.model.vision && cloudOk) return cloud;
   return local || (cloudOk ? cloud : null);
 }
@@ -44,7 +50,7 @@ function nextEngine(e, tried, err) {
   } else tried.add('local');
   if (isOnline()) {
     const ps = PROVIDERS.filter(p => provReady(p) && !tried.has(p.id + '|*') && !(badProv[p.id] > Date.now()));
-    const first = ps.filter(p => p.id === S.cloud.provider), keyed = ps.filter(p => !p.nokey && p.id !== S.cloud.provider), free = ps.filter(p => p.nokey && p.id !== S.cloud.provider);
+    const first = ps.filter(p => p.id === S.cloud.provider && (S.engine === 'cloud' || !p.nokey)), keyed = ps.filter(p => !p.nokey && p.id !== S.cloud.provider), free = ps.filter(p => p.nokey && !first.includes(p));
     for (const p of [...first, ...keyed, ...free]) {
       const ms = p.custom ? [K.customModel || 'model'] : [...new Set([...(p.id === S.cloud.provider && S.cloud.model ? [S.cloud.model] : []), ...(K['models_' + p.id] || p.models)])].slice(0, 3);
       const m = ms.find(x => !tried.has(p.id + '|' + x));
