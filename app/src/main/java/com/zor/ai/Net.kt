@@ -69,6 +69,7 @@ class Net(private val ctx: Context, private val emit: (String, JSONObject) -> Un
     fun download(id: String, url: String, dest: File, headers: JSONObject) = thread {
         val wl = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zor:dl")
         wl.acquire(6 * 3600_000L)
+        Bg.hold(ctx, "dl:$id")
         cancelled.remove(id)
         val part = File(dest.path + ".part")
         var attempt = 0
@@ -116,6 +117,6 @@ class Net(private val ctx: Context, private val emit: (String, JSONObject) -> Un
             emit("dl", obj("id", id, "type", "done", "size", dest.length()))
         } catch (t: Throwable) {
             emit("dl", obj("id", id, "type", "error", "error", if (cancelled.remove(id)) "cancelled" else (t.message ?: t.toString())))
-        } finally { calls.remove(id); if (wl.isHeld) wl.release() }
+        } finally { calls.remove(id); if (wl.isHeld) wl.release(); Bg.release(ctx, "dl:$id") }
     }
 }

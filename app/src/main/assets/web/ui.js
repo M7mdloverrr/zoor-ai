@@ -243,7 +243,7 @@ async function continueInNewChat(old, summary) {
 let curView = null, curAi = null;
 
 // ================= sending =================
-function setBusy(b) { busy = b; $('#sendBtn').classList.toggle('busy', b); updateSendBtn(); N.keepScreen(b) }
+function setBusy(b) { busy = b; try { N.bgWork && N.bgWork(b, t('bgWork'), t('bgDone')) } catch {} $('#sendBtn').classList.toggle('busy', b); updateSendBtn(); N.keepScreen(b) }
 function updateSendBtn() { $('#sendBtn').classList.toggle('has', !busy && ($('#input').value.trim().length > 0 || attachments.length > 0)) }
 function autoGrow() { const i = $('#input'); i.style.height = 'auto'; i.style.height = Math.min(180, i.scrollHeight) + 'px'; updateSendBtn() }
 
@@ -522,7 +522,8 @@ Z.back = () => {
   if (!$('#sheet').classList.contains('hidden')) { closeSheet(); return true }
   if (!$('#page').classList.contains('hidden')) { Pages.back(); return true }
   if (document.body.classList.contains('side-open')) { closeSide(); return true }
-  return false;
+  if (Date.now() - (Z.lastBack || 0) < 2000) return false;
+  Z.lastBack = Date.now(); toast(t('pressAgain'), 2000); return true;
 };
 // swipe to open sidebar
 (() => { let x0 = null, y0 = 0; document.addEventListener('touchstart', e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY }, { passive: true });

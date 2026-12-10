@@ -64,6 +64,7 @@ class MainActivity : Activity() {
         web = WebView(this)
         web.setBackgroundColor(Color.parseColor("#0d0d0f"))
         web.overScrollMode = View.OVER_SCROLL_NEVER
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         with(web.settings) {
             javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true
             allowFileAccess = true; allowContentAccess = true
@@ -102,6 +103,9 @@ class MainActivity : Activity() {
     @Deprecated("") override fun onBackPressed() {
         web.evaluateJavascript("window.Z?Z.back():false") { r -> if (r != "true") moveTaskToBack(true) }
     }
+
+    override fun onResume() { super.onResume(); Bg.visible = true }
+    override fun onPause() { Bg.visible = false; super.onPause() }
 
     override fun onDestroy() { llm.unloadNow(); voice.release(); linux.termKill(); super.onDestroy() }
 
@@ -235,6 +239,7 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun sttStart(lang: String, offline: Boolean) = runOnUiThread { voice.sttStart(lang, offline || !online()) }
         @JavascriptInterface fun sttStop() = runOnUiThread { voice.sttStop() }
+        @JavascriptInterface fun bgWork(on: Boolean, text: String, done: String) { if (text.isNotBlank()) Bg.text = text; if (done.isNotBlank()) Bg.doneText = done; if (on) Bg.hold(this@MainActivity, "chat") else Bg.release(this@MainActivity, "chat") }
         @JavascriptInterface fun ttsConfig(key: String, gVoice: String) { voice.gKey = key; voice.gVoice = gVoice.ifBlank { "Charon" } }
         @JavascriptInterface fun ttsSpeak(id: String, text: String, voiceName: String, rate: Int, engine: String) = voice.speak(id, text, voiceName, rate, engine, online())
         @JavascriptInterface fun ttsStop() = voice.stop()
