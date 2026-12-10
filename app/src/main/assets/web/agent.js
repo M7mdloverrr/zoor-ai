@@ -335,6 +335,22 @@ function extractHtml(t) {
   return h.trim();
 }
 const siteIntent = s => /(website|web ?site|landing ?page|home ?page|web ?page|portfolio site|موقع|صفحة ويب|صفحة هبوط|webseite|internetseite|homepage)/i.test(s) && /(make|build|create|generate|design|code|develop|اصنع|انشئ|أنشئ|اعمل|صمم|ابن|سوي|طور|erstell|bau|mach|generier|gestalt|entwickl|programmier)/i.test(s);
+const MAKE_RE = /(make|create|generate|draw|paint|design|render|produce|give me|show me|اصنع|إصنع|انشئ|أنشئ|إنشاء|انشاء|ارسم|إرسم|اعمل|ولد|ولّد|سوي|صمم|اعطني|أعطني|erstell|generier|zeichne|mal |male|mach|gib mir|zeig mir)/i;
+const mediaIntent = s => {
+  if (!MAKE_RE.test(s)) return null;
+  if (/(video|clip|movie|animation|فيديو|فديو|مقطع|فيلم|فلم|انيميشن|film|videoclip)/i.test(s)) return 'generate_video';
+  if (/(image|picture|photo|pic\b|drawing|illustration|wallpaper|logo|portrait|صورة|صوره|صور|رسمة|رسمه|لوحة|خلفية|شعار|bild|foto|zeichnung|grafik|illustration|hintergrund|logo)/i.test(s)) return 'generate_image';
+  return null;
+};
+async function mediaPrompt(text, e) {
+  const sys = 'Rewrite the request as one detailed English prompt for an AI image generator: subject, setting, style, lighting, camera. Keep proper names and places. Output only the prompt.';
+  try {
+    const cloudP = provById(S.cloud.provider);
+    const eng = isOnline() && provReady(cloudP) ? { type: 'cloud', prov: cloudP, model: S.cloud.model || cloudP.models[0] } : e;
+    const r = (await gen({ system: sys, ctx: [], text, key: uid('mp'), engine: eng, maxTok: 200 })).text.replace(/<think>[\s\S]*?<\/think>/g, '').replace(/^["'`\s]+|["'`\s]+$/g, '').split('\n').filter(Boolean)[0] || '';
+    return r.length > 8 ? r.slice(0, 600) : text;
+  } catch { return text }
+}
 const deployIntent = s => /(deploy|publish|online|live|host|upload|vercel|github|انشر|نشر|ارفع|رفع|اونلاين|أونلاين|veröffentlich|hochlad|online stellen|deployen)/i.test(s);
 
 async function buildWebsite(a, view) {
@@ -513,6 +529,19 @@ async function agentTurn(chat, userText, images, view) {
     const line = parsed.url ? `✅ ${parsed.url}` : parsed.queued ? `⏳ ${t('queued')}` : parsed.deploy_error ? `⚠️ ${parsed.deploy_error}` : '';
     if (line) view.text(line);
     chat.ctx.push({ role: 'assistant', text: `Built website "${parsed.slug || ''}" in workspace/sites. ${line}` });
+    return { engine: e };
+  }
+  // direct image/video pipeline (works even if the model ignores tools)
+  const mi = !images.length && mediaIntent(userText);
+  if (mi && S.perms.media !== 'off') {
+    chat.ctx.push({ role: 'user', text: userText });
+    if (!isOnline()) { view.error(t('mediaOffline')); chat.ctx.push({ role: 'assistant', text: t('mediaOffline') }); return { engine: e } }
+    view.status(t('working'));
+    const prompt = await mediaPrompt(userText, e);
+    view.status('');
+    const out = await runTool({ name: mi, args: { prompt } }, view);
+    if (/^(error|user denied|offline)/.test(out)) view.error(out.replace(/^error:\s*/, ''));
+    chat.ctx.push({ role: 'assistant', text: `[${mi === 'generate_video' ? 'video' : 'image'} created: ${prompt}]` });
     return { engine: e };
   }
   let text = userText, imgs = images, last = null, noTools = false;
