@@ -42,7 +42,9 @@ const info = () => jparse(N.info(), {});
 
 const netErr = e => /resolve host|no address|timed? ?out|reset|unexpected end|failed to connect|unreachable|network|socket|connection (abort|refused|closed)|ssl|eof|software caused/i.test((e && e.message) || String(e || ''));
 const noConn = e => /resolve host|no address|failed to connect|unreachable|connection refused/i.test((e && e.message) || String(e || ''));
-async function waitNet(ms = 60000) { const end = Date.now() + ms; while (!isOnline() && Date.now() < end) await sleep(1000) }
+let stopEpoch = 0;
+async function waitNet(ms = 60000, ep = stopEpoch) { const end = Date.now() + ms; while (!isOnline() && Date.now() < end && ep === stopEpoch) await sleep(1000) }
+const netStatus = s => { try { UI.status(s) } catch {} };
 function http1(method, url, { headers = {}, body = null, mode = 'text', onLine = null, id = uid('h') } = {}, seen = {}) {
   return new Promise((res, rej) => {
     Z.waiters[id] = (ev, o) => {
@@ -56,10 +58,17 @@ function http1(method, url, { headers = {}, body = null, mode = 'text', onLine =
   });
 }
 async function http(method, url, opts = {}) {
+  const ep = stopEpoch;
+  let waited = false;
   for (let i = 0; ; i++) {
     const seen = {};
-    try { return await http1(method, url, opts, seen) }
-    catch (e) { if (seen.line || i >= 4 || !noConn(e)) throw e; await waitNet(); await sleep(1500 * (i + 1)) }
+    try { const r = await http1(method, url, opts, seen); if (waited) netStatus(''); return r }
+    catch (e) {
+      if (seen.line || !noConn(e) || ep !== stopEpoch) throw e;
+      if (!isOnline()) { waited = true; netStatus(t('netWait')); await waitNet(Infinity, ep); if (ep !== stopEpoch) throw e; i = 0 }
+      else if (i >= 4) throw e;
+      await sleep(1500 * (i + 1));
+    }
   }
 }
 async function getJSON(url, headers = {}) { const r = await http('GET', url, { headers }); return { status: r.status, data: jparse(r.body, null), raw: r.body, headers: r.headers } }
@@ -72,12 +81,13 @@ const DEFAULTS = {
   lang: null, theme: 'dark', accent: '#8b5cf6', font: 16, haptics: true, hapticStream: true, typing: 'fast',
   engine: 'auto', localModel: null, cloud: { provider: 'zor', model: 'openai' }, gpu: true, ctx: 8192, temp: 0.7,
   name: '', instructions: '', style: 'direct', autoTitle: true, followups: true, learn: true, autoSum: true, maxSteps: 10,
-  voice: { engine: 'auto', ar: 'ar-SA-HamedNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', rate: 5, autoSpeak: false },
+  voice: { engine: 'auto', ar: 'ar-JO-TaimNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', rate: 0, autoSpeak: false },
   perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'ask', memory: 'allow' },
   imgProv: 'auto', imgModel: null, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
 };
 const S = window.S = Object.assign(structuredClone(DEFAULTS), KV.get('settings', {}));
 for (const k of ['voice', 'perms', 'cloud', 'tools']) S[k] = Object.assign(structuredClone(DEFAULTS[k]), S[k] || {});
+if (!S.voice.v2) { if (S.voice.ar === 'ar-SA-HamedNeural') S.voice.ar = 'ar-JO-TaimNeural'; if (S.voice.rate === 5) S.voice.rate = 0; S.voice.v2 = 1 }
 const saveS = () => KV.set('settings', S);
 const K = window.K = KV.get('keys', {});
 const saveK = () => KV.set('keys', K);
@@ -144,7 +154,7 @@ const curLocal = () => MODELS.find(m => m.id === S.localModel && modelReady(m)) 
 
 // ---------- cloud providers (OpenAI compatible) ----------
 const PROVIDERS = [
-  { id: 'zor', name: 'Zor Cloud', url: 'https://text.pollinations.ai/openai', models: ['openai'], free: true, nokey: true },
+  { id: 'zor', name: 'Al-Deiri Cloud', url: 'https://text.pollinations.ai/openai', models: ['openai'], free: true, nokey: true },
   { id: 'gemini', name: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', list: 'https://generativelanguage.googleapis.com/v1beta/openai/models', models: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.5-flash-lite', 'gemma-4-31b-it'], key: 'gemini', link: 'https://aistudio.google.com/apikey', vision: true },
   { id: 'nvidia', name: 'NVIDIA NIM', url: 'https://integrate.api.nvidia.com/v1/chat/completions', list: 'https://integrate.api.nvidia.com/v1/models', models: ['moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3-flash', 'mistralai/mistral-large-4-1t-a52b'], key: 'nvidia', link: 'https://build.nvidia.com/settings/api-keys' },
   { id: 'openrouter', name: 'OpenRouter (free models)', url: 'https://openrouter.ai/api/v1/chat/completions', list: 'https://openrouter.ai/api/v1/models', models: ['openrouter/free'], key: 'openrouter', link: 'https://openrouter.ai/keys', freeFilter: true },

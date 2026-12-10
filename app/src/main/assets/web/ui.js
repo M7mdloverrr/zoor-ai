@@ -65,7 +65,7 @@ function userEl(m) {
 }
 function aiShell(m) {
   const d = document.createElement('div'); d.className = 'msg ai'; d.dataset.id = m.id;
-  d.innerHTML = `<div class="av">Z</div><div class="body"><div class="segs"></div><div class="acts"></div></div>`;
+  d.innerHTML = `<div class="av"><img src="icon.png" alt=""></div><div class="body"><div class="segs"></div><div class="acts"></div></div>`;
   return d;
 }
 function cardEl(c) {
@@ -281,9 +281,17 @@ async function send(text, atts = [], opts = {}) {
     else if (mode === 'site') { chat.ctx = chat.ctx || []; const r = jparse((await buildWebsite({ prompt: text, deploy: deployIntent(text) }, curView)).split('\n')[0], {}); if (r.url) curView.text('✅ ' + r.url); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[website built] ' + (r.url || '') }) }
     else if (mode === 'search') res = await agentTurn(chat, `${modelText}\n\n(Use web_search first.)`, imgs.map(i => i.b64), curView);
     else res = await agentTurn(chat, modelText, imgs.map(i => i.b64), curView);
-  } catch (e) {
+  } catch (e0) {
+    let e = e0;
+    if (!mode && !/download|حمّل|Lade|token|GitHub|Vercel/i.test(e.message || '')) {
+      try { curView.status(t('fixing')); await sleep(1200); chat.ctx = (chat.ctx || []).slice(0, um.ctxStart); res = await agentTurn(chat, modelText, imgs.map(i => i.b64), curView); e = null }
+      catch (e2) { e = e2 }
+      try { curView.status('') } catch {}
+    }
+    if (e) {
     curView.error(e.message || t('errGeneric'));
     if (/download|حمّل|Lade/.test(e.message)) setTimeout(() => Pages.models(), 600);
+    }
   }
   const v = curView, m = curAi, c = chat;
   v.finish();
@@ -378,8 +386,8 @@ function renderChatList() {
     el.onclick = () => { haptic(); openChat(el.dataset.id) };
     longPress(el, () => chatMenu(el.dataset.id));
   });
-  $('#meName').textContent = S.name || 'Zor AI';
-  $('#meAv').textContent = (S.name || 'Z')[0].toUpperCase();
+  $('#meName').textContent = S.name || t('appName');
+  $('#meAv').textContent = (S.name || 'D')[0].toUpperCase();
   const m = curLocal(); $('#meSub').textContent = m ? m.name : t('cloud');
 }
 function chatMenu(id) {
@@ -396,6 +404,7 @@ function chatMenu(id) {
 function refreshChip() {
   const e = pickEngine();
   $('#modelName').textContent = engineLabel(e);
+  $('#brand').textContent = t('appName');
   const on = isOnline();
   $('#netDot').className = 'dot ' + (e && e.type === 'local' ? 'local' : on ? 'on' : '');
 }
@@ -422,7 +431,16 @@ const Voice = {
   },
   close() { Voice.on = false; N.sttStop(); N.ttsStop(); stopGen(); $('#voiceUI').classList.add('hidden'); N.keepScreen(false); Voice.set('idle') },
   set(p) { Voice.phase = p; const u = $('#voiceUI'); u.classList.toggle('speaking', p === 'speaking'); u.classList.toggle('thinking', p === 'thinking'); $('#vState').textContent = { listening: t('listening'), thinking: t('thinking'), speaking: t('speaking'), idle: t('tapToTalk') }[p] || '' },
-  listen() { if (!Voice.on) return; N.ttsStop(); Voice.set('listening'); $('#vText').textContent = ''; N.sttStart({ ar: 'ar-SA', en: 'en-US', de: 'de-DE' }[S.lang] || 'en-US', !isOnline()) },
+  acc: '', cur: '', tm: 0,
+  listen() { if (!Voice.on) return; N.ttsStop(); clearTimeout(Voice.tm); Voice.acc = Voice.cur = ''; Voice.set('listening'); $('#vText').textContent = ''; Voice.mic() },
+  mic() { N.sttStart(sttLang(), !isOnline()) },
+  said() { return (Voice.acc + ' ' + Voice.cur).replace(/\s+/g, ' ').trim() },
+  // answer only after a real pause; the mic keeps listening so the user can continue
+  arm() {
+    clearTimeout(Voice.tm);
+    const words = Voice.said().split(' ').filter(Boolean).length;
+    Voice.tm = setTimeout(() => { if (!Voice.on || Voice.phase !== 'listening') return; const txt = Voice.said(); if (!txt) return; Voice.acc = Voice.cur = ''; N.sttStop(); Voice.heard(txt) }, words < 5 ? 2600 : 1900);
+  },
   async heard(text) {
     if (!text.trim()) return Voice.listen();
     Voice.set('thinking'); $('#vText').textContent = text;
@@ -452,10 +470,11 @@ function splitSentences(text, keepTail = false) {
   return out.map(s => ({ s: s.trim(), raw: s.length }));
 }
 Z.listen('stt', o => {
-  if (o.type === 'partial') { if (Voice.on) $('#vText').textContent = o.text; else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
-  else if (o.type === 'final') { if (Voice.on) Voice.heard(o.text); else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
+  if (o.type === 'partial') { if (Voice.on) { if (Voice.phase !== 'listening') return; clearTimeout(Voice.tm); Voice.cur = o.text; $('#vText').textContent = Voice.said() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
+  else if (o.type === 'begin') { if (Voice.on) clearTimeout(Voice.tm) }
+  else if (o.type === 'final') { if (Voice.on) { if (Voice.phase !== 'listening') return; Voice.acc = (Voice.acc + ' ' + o.text).trim(); Voice.cur = ''; $('#vText').textContent = Voice.said(); Voice.arm(); Voice.mic() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
   else if (o.type === 'rms' && Voice.on) $('#orb').style.transform = `scale(${1 + Math.max(0, Math.min(10, o.v)) / 40})`;
-  else if (o.type === 'error') { if (Voice.on) { if (Voice.phase === 'listening') setTimeout(() => Voice.on && Voice.phase === 'listening' && Voice.listen(), 300) } else stopDictate() }
+  else if (o.type === 'error') { if (Voice.on) { if (Voice.phase !== 'listening') return; if (Voice.cur) { Voice.acc = Voice.said(); Voice.cur = '' } if (Voice.acc) Voice.arm(); setTimeout(() => Voice.on && Voice.phase === 'listening' && Voice.mic(), 250) } else stopDictate() }
 });
 Z.listen('tts', o => {
   if (!Voice.on) return;
@@ -464,9 +483,10 @@ Z.listen('tts', o => {
   if (o.type === 'idle' && !busy && Voice.phase === 'speaking') Voice.listen();
 });
 $('#vClose').onclick = $('#vEnd').onclick = () => Voice.close();
-$('#vMic').onclick = $('#orb').onclick = () => { haptic(); if (Voice.phase === 'listening') { N.sttStop(); Voice.set('idle') } else { stopGen(); Voice.listen() } };
+$('#vMic').onclick = $('#orb').onclick = () => { haptic(); if (Voice.phase === 'listening') { const txt = Voice.said(); clearTimeout(Voice.tm); Voice.acc = Voice.cur = ''; N.sttStop(); if (txt) Voice.heard(txt); else Voice.set('idle') } else { stopGen(); Voice.listen() } };
 let dictating = false, dictBase = '';
-function startDictate() { if (!N.micPermission()) return; dictating = true; dictBase = $('#input').value ? $('#input').value + ' ' : ''; $('#micBtn').classList.add('rec'); N.sttStart({ ar: 'ar-SA', en: 'en-US', de: 'de-DE' }[S.lang] || 'en-US', !isOnline()) }
+function startDictate() { if (!N.micPermission()) return; dictating = true; dictBase = $('#input').value ? $('#input').value + ' ' : ''; $('#micBtn').classList.add('rec'); N.sttStart(sttLang(), !isOnline()) }
+const sttLang = () => ({ ar: 'ar-JO', en: 'en-US', de: 'de-DE' }[S.lang] || 'en-US');
 function stopDictate() { dictating = false; $('#micBtn').classList.remove('rec'); N.sttStop() }
 
 // ================= theme =================

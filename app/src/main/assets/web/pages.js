@@ -2,7 +2,7 @@
 // ================= full-screen pages =================
 const UPDATE_REPO = 'M7mdloverrr/zoor-ai';
 const VOICES = {
-  ar: ['ar-SA-HamedNeural', 'ar-SA-ZariyahNeural', 'ar-EG-ShakirNeural', 'ar-EG-SalmaNeural', 'ar-SY-LaithNeural', 'ar-SY-AmanyNeural', 'ar-AE-HamdanNeural', 'ar-AE-FatimaNeural', 'ar-JO-TaimNeural', 'ar-JO-SanaNeural', 'ar-LB-RamiNeural', 'ar-LB-LaylaNeural', 'ar-MA-JamalNeural', 'ar-MA-MounaNeural'],
+  ar: ['ar-JO-TaimNeural', 'ar-JO-SanaNeural', 'ar-AE-HamdanNeural', 'ar-AE-FatimaNeural', 'ar-KW-FahedNeural', 'ar-KW-NouraNeural', 'ar-QA-MoazNeural', 'ar-QA-AmalNeural', 'ar-BH-AliNeural', 'ar-BH-LailaNeural', 'ar-OM-AbdullahNeural', 'ar-OM-AyshaNeural', 'ar-SA-HamedNeural', 'ar-SA-ZariyahNeural', 'ar-SY-LaithNeural', 'ar-SY-AmanyNeural', 'ar-EG-ShakirNeural', 'ar-EG-SalmaNeural', 'ar-LB-RamiNeural', 'ar-LB-LaylaNeural', 'ar-MA-JamalNeural', 'ar-MA-MounaNeural'],
   en: ['en-US-AndrewMultilingualNeural', 'en-US-AvaMultilingualNeural', 'en-US-BrianMultilingualNeural', 'en-US-EmmaMultilingualNeural', 'en-US-JennyNeural', 'en-US-AriaNeural', 'en-US-GuyNeural', 'en-GB-RyanNeural', 'en-GB-SoniaNeural', 'en-GB-LibbyNeural'],
   de: ['de-DE-ChristophNeural', 'de-DE-TanjaNeural', 'de-AT-JonasNeural', 'de-AT-IngridNeural', 'de-CH-JanNeural', 'de-CH-LeniNeural', 'en-US-AndrewMultilingualNeural', 'en-US-AvaMultilingualNeural']
 };
@@ -104,7 +104,7 @@ const Pages = window.Pages = {
         ${R.sw('autoUpd', t('autoUpd'))}
         <div class="row tap" id="upd"><div class="lbl">${t('checkUpd')}</div><div class="val">v${esc(inf.version)}</div></div>
       </div>
-      <p style="text-align:center;color:var(--tx3);font-size:12px;margin-top:18px">Zor AI v${esc(inf.version)} · ${esc(inf.abi)}</p>`,
+      <p style="text-align:center;color:var(--tx3);font-size:12px;margin-top:18px">${t('appName')} v${esc(inf.version)} · ${esc(inf.abi)}</p>`,
       root => {
         fmts.font = x => x + 'px'; fmts.temp = x => (+x).toFixed(2);
         bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') N.llmUnload() });
@@ -215,7 +215,7 @@ const Pages = window.Pages = {
       root => {
         fmts['voice.rate'] = x => (x > 0 ? '+' : '') + x + '%';
         bindRows(root);
-        const sample = { ar: 'مرحباً، أنا زور. كيف يمكنني مساعدتك اليوم؟', en: "Hi, I'm Zor. How can I help you today?", de: 'Hallo, ich bin Zor. Wie kann ich dir heute helfen?' };
+        const sample = { ar: 'هلا والله، أنا الديري. شو بتحب أساعدك اليوم؟', en: "Hi, I'm Al-Deiri. How can I help you today?", de: 'Hallo, ich bin Al-Deiri. Wie kann ich dir heute helfen?' };
         $$('[data-tv]', root).forEach(b => b.onclick = () => { const l = b.dataset.tv; N.ttsStop(); N.ttsSpeak(uid('t'), sample[l], S.voice[l], S.voice.rate | 0, S.voice.engine) });
         $('#vgo', root).onclick = () => { Pages.back(); Voice.open() };
       });

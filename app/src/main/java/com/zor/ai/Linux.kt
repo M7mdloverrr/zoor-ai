@@ -51,7 +51,7 @@ class Linux(private val ctx: Context, private val emit: (String, JSONObject) -> 
             File(root, "etc/resolv.conf").writeText("nameserver 1.1.1.1\nnameserver 8.8.8.8\n")
             File(root, "etc/hosts").writeText("127.0.0.1 localhost zor-ai\n::1 localhost\n")
             File(root, "etc/hostname").writeText("zor-ai\n")
-            File(root, "etc/motd").writeText("Welcome to Zor AI Linux (Alpine). Install tools: apk add nodejs npm git python3\n")
+            File(root, "etc/motd").writeText("Welcome to Al-Deiri (zor-ai) Linux (Alpine). Install tools: apk add nodejs npm git python3\n")
             File(root, "etc/profile.d").mkdirs()
             File(root, "etc/profile.d/zor.sh").writeText("export PS1='zor-ai:\\w\\$ '\nexport HOME=/root\nexport LANG=C.UTF-8\ncd /root/workspace 2>/dev/null\n")
             File(root, "root/workspace").mkdirs(); ws.mkdirs()

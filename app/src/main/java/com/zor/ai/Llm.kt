@@ -12,7 +12,6 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
-import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
 import com.google.ai.edge.litertlm.SamplerConfig
 import org.json.JSONArray
 import org.json.JSONObject
@@ -105,7 +104,7 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                     }
                     override fun onDone() { done.countDown() }
                     override fun onError(throwable: Throwable) { if (!stopped) err = throwable.message ?: throwable.toString(); done.countDown() }
-                }, emptyMap(), RepetitionPenaltyConfig(1.08f, null, null, 256))
+                }, emptyMap())
                 done.await()
                 convCount = history.length() + 2
                 if (stopped || err != null) convCount = -1

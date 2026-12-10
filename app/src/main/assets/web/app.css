@@ -51,8 +51,8 @@ body.side-open #scrim{opacity:1;pointer-events:auto}
 #toBottom{position:absolute;bottom:150px;left:50%;transform:translateX(-50%);width:36px;height:36px;border-radius:50%;background:var(--bg);border:1px solid var(--line);color:var(--tx);z-index:4;box-shadow:0 4px 14px #0006}
 /* empty state */
 .hero{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:62vh;text-align:center;gap:18px;padding-top:4vh;animation:fade .4s}
-.logo{width:64px;height:64px;border-radius:20px;background:conic-gradient(from 200deg,var(--acc),var(--acc2),var(--acc));display:grid;place-items:center;box-shadow:0 10px 40px color-mix(in srgb,var(--acc) 40%,transparent);position:relative}
-.logo::after{content:"Z";font-weight:900;font-size:34px;color:#fff;letter-spacing:-1px}
+.logo{width:64px;height:64px;border-radius:20px;background:url(icon.png) center/cover;overflow:hidden;display:grid;place-items:center;box-shadow:0 10px 40px color-mix(in srgb,var(--acc) 40%,transparent);position:relative}
+.logo::after{content:none}
 .hero h1{font-size:26px;font-weight:600;letter-spacing:-.3px}
 .sugs{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;max-width:520px;margin-top:6px}
 .sug{text-align:start;padding:12px 14px;border:1px solid var(--line);border-radius:18px;background:var(--bg);font-size:14px;line-height:1.35;color:var(--tx2);display:flex;flex-direction:column;gap:4px}
@@ -67,7 +67,8 @@ body.side-open #scrim{opacity:1;pointer-events:auto}
 .msg.user .uimgs img{width:120px;height:120px;object-fit:cover;border-radius:16px}
 .fchip{display:inline-flex;gap:8px;align-items:center;background:var(--bg3);border-radius:12px;padding:8px 12px;font-size:13px;margin-bottom:6px}
 .msg.ai{display:flex;gap:12px}
-.msg.ai .av{width:28px;height:28px;flex:none;border-radius:9px;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;color:#fff;font-weight:800;font-size:14px;margin-top:2px}
+.msg.ai .av img{width:100%;height:100%;display:block}
+.msg.ai .av{width:28px;height:28px;flex:none;border-radius:9px;overflow:hidden;background:linear-gradient(135deg,var(--acc),var(--acc2));display:grid;place-items:center;color:#fff;font-weight:800;font-size:14px;margin-top:2px}
 .msg.ai .body{flex:1;min-width:0}
 .md{word-wrap:break-word;overflow-wrap:anywhere}
 .md>*:first-child{margin-top:0}

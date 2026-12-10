@@ -57,8 +57,10 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
             .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
-            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1100L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1800L)
+            .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2500L)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         try { r.startListening(i) } catch (t: Throwable) { emit("stt", obj("type", "error", "code", -1)) }
     }
 
@@ -94,12 +96,13 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
         synchronized(this) { pending++ }
         synth.execute {
             if (g != gen) { done(); return@execute }
-            val clean = text.replace(Regex("[*_#`>|~]"), " ").replace(Regex("\\s+"), " ").trim()
+            val clean = text.replace(Regex("https?://\\S+"), " ").replace(Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]"), " ")
+                .replace(Regex("[*_#`>|~\\[\\]{}]"), " ").replace(Regex("\\s+"), " ").trim()
             if (clean.isEmpty()) { done(); return@execute }
             val arabic = clean.any { it in '\u0600'..'\u06FF' }
             val lang = if (arabic) "ar" else voice.take(2)
             var f: File? = null
-            if (engine == "edge" || (engine == "auto" && online)) f = try { edge(clean, voice, rate) } catch (t: Throwable) { null }
+            if (engine == "edge" || (engine == "auto" && online)) f = try { edge(clean, voice, rate) } catch (t: Throwable) { try { Thread.sleep(400); edge(clean, voice, rate) } catch (_: Throwable) { null } }
             if (g != gen) { done(); return@execute }
             queue.put(Item(g, id, f, clean, lang, rate))
         }
@@ -136,7 +139,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     private fun playSystem(it: Item) {
         if (tts == null) {
             val l = CountDownLatch(1)
-            tts = TextToSpeech(ctx) { s -> ttsReady = s == TextToSpeech.SUCCESS; l.countDown() }
+            tts = TextToSpeech(ctx, { s -> ttsReady = s == TextToSpeech.SUCCESS; l.countDown() }, "com.google.android.tts")
             l.await(5, TimeUnit.SECONDS)
         }
         val t = tts ?: return

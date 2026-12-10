@@ -16,7 +16,7 @@ function pickEngine(needVision = false) {
   if (needVision && local && !local.model.vision && cloudOk) return cloud;
   return local || (cloudOk ? cloud : null);
 }
-const engineLabel = e => !e ? '—' : e.type === 'local' ? e.model.name : (e.prov.id === 'zor' ? 'Zor Cloud' : (e.model || '').split('/').pop());
+const engineLabel = e => !e ? '—' : e.type === 'local' ? e.model.name : (e.prov.id === 'zor' ? t('zorCloud') : (e.model || '').split('/').pop());
 
 function loadLocal(m) {
   return new Promise((res, rej) => {
@@ -34,7 +34,7 @@ function loadLocal(m) {
 }
 
 let curGen = null; // {stop()}
-function stopGen() { if (curGen) curGen.stop(); }
+function stopGen() { stopEpoch++; if (curGen) curGen.stop(); }
 
 async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine, maxTok, onWait = () => {} }) {
   const e = engine || pickEngine(images.length > 0);
@@ -70,6 +70,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     if (pend != null) { pend += piece; if (pend.length < 24 && !pend.includes('\n')) return; piece = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (!piece) return }
     if (first < 0) first = performance.now() - t0; out += piece; onTok(out, piece);
   };
+  const ep = stopEpoch;
   for (let attempt = 0; ; attempt++) {
     const id = uid('h'); let errBody = '';
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
@@ -94,9 +95,10 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     } catch (err) {
       if (stopped) break;
       if (pend) { out += pend; pend = null }
-      if (attempt < 6 && netErr(err)) {
-        onWait(3 * (attempt + 1)); UI.status(t('netWait'));
-        await waitNet(); await sleep(1500 * (attempt + 1));
+      if (netErr(err) && (attempt < 6 || !isOnline())) {
+        UI.status(t('netWait'));
+        if (!isOnline()) { onWait(0); await waitNet(Infinity, ep); attempt = 0 } else onWait(3 * (attempt + 1));
+        await sleep(1500 * (attempt + 1));
         if (stopped) break;
         if (out) { send = [...msgs, { role: 'assistant', content: out }, { role: 'user', content: 'The connection dropped. Continue exactly where you stopped, mid-word if needed. Output only the rest: no repetition, no explanation.' }]; pend = '' }
         continue;
@@ -126,10 +128,16 @@ function systemPrompt(chat, e, noTools) {
   const style = { direct: 'Be direct and concise. Answer immediately. No preamble, no "Sure/Of course", do not restate the question, do not describe what you are going to do or what you did, never repeat yourself, no closing summary or offers.', balanced: 'Be clear and helpful with moderate detail. No filler, no repetition.', detailed: 'Give thorough, well-structured answers with examples. No filler, no repetition.' }[S.style] || '';
   const tiny = e && e.type === 'local' && (e.model.size || 0) < 1.2e9;
   const tools = noTools || tiny ? [] : enabledTools();
-  let s = `You are Zor, a fast private AI agent inside the "Zor AI" app on the user's Samsung Galaxy S26 Ultra.
+  let s = `You are ${t('appName')} (Al-Deiri), a fast private AI agent inside the "${t('appName')}" app on the user's Samsung Galaxy S26 Ultra.
 ${style}
 Reply in the language the user writes in (app language: ${L}). Use Markdown. Put code in fenced blocks with the language name. Write complete, working code.
-Today: ${d.toDateString()}. Internet: ${isOnline() ? 'online' : 'OFFLINE (only on-device tools work)'}.`;
+Today: ${d.toDateString()}. Internet: ${isOnline() ? 'online' : 'OFFLINE (only on-device tools work)'}.
+Write correct, natural, well-spelled text; in Arabic use correct spelling and grammar and never merge or break words.
+Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry with a corrected call or another approach (up to 3 times) without asking the user. Check your code and facts before answering and silently correct mistakes.`;
+  if (typeof Voice !== 'undefined' && Voice.on) {
+    const v = S.voice.ar || '', dial = /-(JO|SY|LB)-/.test(v) ? 'Jordanian/Levantine dialect (لهجة أردنية بيضاء)' : /-(AE|KW|SA|QA|BH|OM)-/.test(v) ? 'Gulf dialect (لهجة خليجية بيضاء)' : /-EG-/.test(v) ? 'Egyptian dialect' : 'clear Modern Standard Arabic';
+    s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. When replying in Arabic, speak natural ${dial}.`;
+  }
   if (S.name) s += `\nUser's name: ${S.name}.`;
   if (S.instructions) s += `\nUser instructions: ${S.instructions}`;
   if (MEM.length) s += `\nFacts you remember about the user:\n- ${MEM.slice(-40).join('\n- ')}`;
@@ -430,6 +438,11 @@ async function mediaPrompt(text, e, kind = 'image') {
 }
 const deployIntent = s => /(deploy|publish|online|live|host|upload|vercel|github|انشر|نشر|ارفع|رفع|اونلاين|أونلاين|veröffentlich|hochlad|online stellen|deployen)/i.test(s);
 
+function jsErrors(html) {
+  const out = [];
+  try { new DOMParser().parseFromString(html, 'text/html').querySelectorAll('script:not([src])').forEach((s, i) => { if (/module|json|template|text\/(?!javascript)/i.test(s.type || '')) return; try { new Function(s.textContent) } catch (e) { out.push(`script ${i + 1}: ${e.message}`) } }) } catch {}
+  return out;
+}
 async function buildWebsite(a, view) {
   const prompt = a.prompt || '';
   let slug = slugify(a.name || '');
@@ -459,6 +472,14 @@ async function buildWebsite(a, view) {
     }
     if (!/<\/html>/i.test(raw)) throw new Error(t('siteIncomplete'));
     html = extractHtml(raw);
+    const bad = jsErrors(html);
+    if (bad.length && eng && html.length < 45000) {
+      step.label(t('fixing'));
+      try {
+        const fx = extractHtml((await gen({ system: SITE_SYS, ctx: [], text: `This HTML file has JavaScript errors:\n${bad.join('\n')}\nReturn the complete corrected file only.\n\n${html}`, key: uid('fix'), engine: eng, maxTok: 14000, onWait, onTok })).text);
+        if (/<\/html>/i.test(fx) && fx.length > html.length * 0.7 && !jsErrors(fx).length) html = fx;
+      } catch {}
+    }
     html = await siteImages(html);
     if (/pollinations\.ai/.test(html) && !/zor-img-fallback/.test(html)) html = html.replace(/<\/body>/i, `<script id="zor-img-fallback">document.querySelectorAll('img').forEach((im,i)=>{const f=()=>{im.onerror=null;im.src='https://picsum.photos/seed/'+encodeURIComponent((im.alt||'zor')+i)+'/1200/800'};if(im.complete&&!im.naturalWidth&&im.src)f();else im.addEventListener('error',f,{once:true})})</script>\n</body>`);
     if (html.length < 200) throw new Error('model returned no website');
@@ -484,7 +505,7 @@ async function ghUser() {
   const r = await getJSON(GH + '/user', ghH()); if (r.status !== 200) throw new Error('GitHub token invalid');
   K.githubUser = r.data.login; saveK(); return K.githubUser;
 }
-async function ghEnsureRepo(name, priv = false, desc = 'Made with Zor AI') {
+async function ghEnsureRepo(name, priv = false, desc = 'Made with Al-Deiri') {
   const u = await ghUser();
   let r = await getJSON(`${GH}/repos/${u}/${name}`, ghH());
   if (r.status === 404) {
@@ -552,7 +573,7 @@ async function deployProject(slug, view) {
       step && step.label('GitHub…');
       try {
         const repo = await ghEnsureRepo('zor-' + slug);
-        res.repo = await ghPush(repo, files, 'Deploy from Zor AI');
+        res.repo = await ghPush(repo, files, 'Deploy from Al-Deiri');
         if (!K.vercel) { step && step.label('GitHub Pages…'); res.url = await ghPages(repo) }
       } catch (e) { if (!K.vercel) throw e; res.github_error = e.message; toast(e.message, 6000) }
     }

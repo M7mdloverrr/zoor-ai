@@ -12,7 +12,7 @@
     <intent><action android:name="android.speech.RecognitionService"/></intent>
     <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
   </queries>
-  <application android:icon="@mipmap/ic_launcher" android:label="Zor AI" android:allowBackup="false" android:largeHeap="true"
+  <application android:icon="@mipmap/ic_launcher" android:label="الديري" android:allowBackup="false" android:largeHeap="true"
       android:hardwareAccelerated="true" android:usesCleartextTraffic="true" android:theme="@android:style/Theme.Material.NoActionBar"
       android:requestLegacyExternalStorage="true">
     <uses-native-library android:name="libvndksupport.so" android:required="false"/>
