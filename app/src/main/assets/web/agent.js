@@ -466,6 +466,7 @@ async function buildWebsite(a, view) {
 // ---------- deploy (GitHub + Vercel / GitHub Pages) ----------
 const GH = 'https://api.github.com';
 const ghH = () => ({ Authorization: 'Bearer ' + K.github, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' });
+const ghErr = (w, r) => new Error(r.status === 403 && /not accessible|permission/i.test(r.data?.message || '') ? t('ghPerm') : w + ': ' + (r.data?.message || r.status));
 async function ghUser() {
   if (K.githubUser) return K.githubUser;
   const r = await getJSON(GH + '/user', ghH()); if (r.status !== 200) throw new Error('GitHub token invalid');
@@ -476,7 +477,7 @@ async function ghEnsureRepo(name, priv = false, desc = 'Made with Zor AI') {
   let r = await getJSON(`${GH}/repos/${u}/${name}`, ghH());
   if (r.status === 404) {
     r = await sendJSON('POST', GH + '/user/repos', { name, private: !!priv, auto_init: true, description: desc }, ghH());
-    if (r.status >= 300) throw new Error('GitHub: ' + (r.data?.message || r.status));
+    if (r.status >= 300) throw ghErr('GitHub', r);
     await sleep(1500);
   }
   return r.data;
@@ -494,13 +495,13 @@ async function ghPush(repo, files, message) {
   const tree = [];
   for (const f of files) {
     const b = await sendJSON('POST', `${GH}/repos/${full}/git/blobs`, { content: f.b64, encoding: 'base64' }, ghH());
-    if (b.status >= 300) throw new Error('GitHub blob: ' + (b.data?.message || b.status));
+    if (b.status >= 300) throw ghErr('GitHub', b);
     tree.push({ path: f.path, mode: '100644', type: 'blob', sha: b.data.sha });
   }
   const tr = await sendJSON('POST', `${GH}/repos/${full}/git/trees`, { base_tree: commit.data.tree.sha, tree }, ghH());
   const c = await sendJSON('POST', `${GH}/repos/${full}/git/commits`, { message, tree: tr.data.sha, parents: [head] }, ghH());
   const up = await sendJSON('PATCH', `${GH}/repos/${full}/git/refs/heads/${br}`, { sha: c.data.sha }, ghH());
-  if (up.status >= 300) throw new Error('GitHub push: ' + (up.data?.message || up.status));
+  if (up.status >= 300) throw ghErr('GitHub push', up);
   return repo.html_url;
 }
 async function ghPages(repo) {
@@ -537,9 +538,11 @@ async function deployProject(slug, view) {
     const res = {};
     if (K.github && S.perms.git !== 'off') {
       step && step.label('GitHub…');
-      const repo = await ghEnsureRepo('zor-' + slug);
-      res.repo = await ghPush(repo, files, 'Deploy from Zor AI');
-      if (!K.vercel) { step && step.label('GitHub Pages…'); res.url = await ghPages(repo) }
+      try {
+        const repo = await ghEnsureRepo('zor-' + slug);
+        res.repo = await ghPush(repo, files, 'Deploy from Zor AI');
+        if (!K.vercel) { step && step.label('GitHub Pages…'); res.url = await ghPages(repo) }
+      } catch (e) { if (!K.vercel) throw e; res.github_error = e.message; toast(e.message, 6000) }
     }
     if (K.vercel) { step && step.label('Vercel…'); res.url = await vercelDeploy(slug.slice(0, 90), files) }
     const meta = jparse(N.fsRead(dir + '/zor.json'), {}); Object.assign(meta, res, { deployed: Date.now() }); N.fsWrite(dir + '/zor.json', JSON.stringify(meta));
