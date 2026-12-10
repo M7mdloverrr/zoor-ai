@@ -40,17 +40,27 @@ const jparse = (s, d) => { try { return s == null ? d : JSON.parse(s) } catch { 
 const isOnline = () => { try { return N.online() } catch { return false } };
 const info = () => jparse(N.info(), {});
 
-function http(method, url, { headers = {}, body = null, mode = 'text', onLine = null, id = uid('h') } = {}) {
+const netErr = e => /resolve host|no address|timed? ?out|reset|unexpected end|failed to connect|unreachable|network|socket|connection (abort|refused|closed)|ssl|eof|software caused/i.test((e && e.message) || String(e || ''));
+const noConn = e => /resolve host|no address|failed to connect|unreachable|connection refused/i.test((e && e.message) || String(e || ''));
+async function waitNet(ms = 60000) { const end = Date.now() + ms; while (!isOnline() && Date.now() < end) await sleep(1000) }
+function http1(method, url, { headers = {}, body = null, mode = 'text', onLine = null, id = uid('h') } = {}, seen = {}) {
   return new Promise((res, rej) => {
     Z.waiters[id] = (ev, o) => {
       if (ev !== 'http') return;
-      if (o.type === 'line') { onLine && onLine(o.data); return }
+      if (o.type === 'line') { seen.line = 1; onLine && onLine(o.data); return }
       delete Z.waiters[id];
       if (o.type === 'error') rej(new Error(o.error)); else res(o);
     };
     const b = body == null ? null : (typeof body === 'string' ? body : JSON.stringify(body));
     N.http(id, method, url, JSON.stringify(headers), b, mode);
   });
+}
+async function http(method, url, opts = {}) {
+  for (let i = 0; ; i++) {
+    const seen = {};
+    try { return await http1(method, url, opts, seen) }
+    catch (e) { if (seen.line || i >= 4 || !noConn(e)) throw e; await waitNet(); await sleep(1500 * (i + 1)) }
+  }
 }
 async function getJSON(url, headers = {}) { const r = await http('GET', url, { headers }); return { status: r.status, data: jparse(r.body, null), raw: r.body, headers: r.headers } }
 async function sendJSON(method, url, body, headers = {}) { const r = await http(method, url, { headers: { 'Content-Type': 'application/json', ...headers }, body }); return { status: r.status, data: jparse(r.body, null), raw: r.body, headers: r.headers } }

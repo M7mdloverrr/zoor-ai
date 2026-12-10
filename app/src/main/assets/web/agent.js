@@ -65,14 +65,18 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
   const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
   const k = p.custom ? K.customKey : K[p.key];
   if (k) headers.Authorization = 'Bearer ' + k;
-  let think = '';
+  let think = '', send = msgs, pend = null;
+  const emit = piece => {
+    if (pend != null) { pend += piece; if (pend.length < 24 && !pend.includes('\n')) return; piece = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (!piece) return }
+    if (first < 0) first = performance.now() - t0; out += piece; onTok(out, piece);
+  };
   for (let attempt = 0; ; attempt++) {
     const id = uid('h'); let errBody = '';
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
     try {
       const r = await http('POST', provUrl(p), {
         id, headers, mode: 'sse',
-        body: { model: e.model || p.models[0], messages: msgs, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
+        body: { model: e.model || p.models[0], messages: send, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
         onLine: l => {
           if (!l.startsWith('data:')) { errBody += l; return }
           const d = l.slice(5).trim(); if (d === '[DONE]') return;
@@ -80,7 +84,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
           const dl = j.choices?.[0]?.delta || {};
           const piece = dl.content || '';
           if (dl.reasoning_content || dl.reasoning) think += dl.reasoning_content || dl.reasoning;
-          if (piece) { if (first < 0) first = performance.now() - t0; out += piece; onTok(out, piece) }
+          if (piece) emit(piece);
         }
       });
       const ra = +(((r.body || errBody).match(/retry after (\d+)\s*s/i) || [])[1]) || 0;
@@ -89,13 +93,21 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
       break;
     } catch (err) {
       if (stopped) break;
-      if (!out && attempt < 2 && /timeout|reset|unexpected end|failed to connect/i.test(err.message)) { await sleep(1500); continue }
+      if (pend) { out += pend; pend = null }
+      if (attempt < 6 && netErr(err)) {
+        onWait(3 * (attempt + 1)); UI.status(t('netWait'));
+        await waitNet(); await sleep(1500 * (attempt + 1));
+        if (stopped) break;
+        if (out) { send = [...msgs, { role: 'assistant', content: out }, { role: 'user', content: 'The connection dropped. Continue exactly where you stopped, mid-word if needed. Output only the rest: no repetition, no explanation.' }]; pend = '' }
+        continue;
+      }
       curGen = null;
       const loc = curLocal();
       if (!out && !engine && loc && e.type === 'cloud') return gen({ system, ctx, text, images, onTok, key, engine: { type: 'local', model: loc } });
-      throw err;
+      throw netErr(err) ? new Error(t('netDown')) : err;
     }
   }
+  if (pend) { const r = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (r) { out += r; onTok(out, r) } }
   UI.status('');
   curGen = null;
   return { text: out, ms: performance.now() - t0, first, engine: e, stopped, think };
