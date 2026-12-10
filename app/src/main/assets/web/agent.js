@@ -120,7 +120,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
       if ((r.status === 429 || (r.status === 402 && ra) || r.status >= 500) && !out && !stopped && attempt < lim) { const w = ra ? ra + 1 : 3 * (attempt + 1); onWait(w); UI.status(t('working')); await sleep(w * 1000); continue }
       if (r.status >= 400) { const j = jparse(r.body || errBody, {}); const er = new Error((j.error?.message || j.error || r.body || errBody || ('HTTP ' + r.status)).toString().slice(0, 300)); er.status = r.status; throw er }
       if (!stopped && !out.trim()) { const j = jparse(errBody, {}); const er = new Error(String(j.error?.message || j.message || errBody || 'empty reply').slice(0, 300)); er.status = +(errBody.match(/raw_status_code"?:\s*(\d+)/) || [])[1] || (errBody ? 400 : 204); throw er }
-      if (!stopped && out.length < 400 && /needs about \$[\d.]+ available|complete a quest|insufficient[_ ](balance|credit|quota)|you need a subscription/i.test(out)) { const er = new Error(out); er.status = 402; out = ''; throw er }
+      if (!stopped && /needs about \$[\d.]+ available|complete a quest|rest of your balance|pollinations account|insufficient[_ ](balance|credit|quota)|you need a subscription|out of credits/i.test(out.slice(0, 700))) { const er = new Error(out); er.status = 402; out = ''; throw er }
       break;
     } catch (err) {
       if (stopped) break;
