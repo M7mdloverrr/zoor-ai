@@ -257,7 +257,8 @@ class MainActivity : Activity() {
             startActivity(Intent.createChooser(i, null))
         }
         @JavascriptInterface fun setBars(color: String, light: Boolean) = runOnUiThread {
-            val c = Color.parseColor(color); window.statusBarColor = c; window.navigationBarColor = c; web.setBackgroundColor(c)
+            val h = color.trim().let { x -> if (Regex("#[0-9a-fA-F]{3}").matches(x)) "#" + x.drop(1).map { "$it$it" }.joinToString("") else x }
+            val c = try { Color.parseColor(h) } catch (e: Exception) { Color.parseColor("#212121") }; window.statusBarColor = c; window.navigationBarColor = c; web.setBackgroundColor(c)
             var f = 0; if (light) { f = f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR }
             @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = f }
         }

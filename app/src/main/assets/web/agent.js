@@ -36,7 +36,7 @@ function loadLocal(m) {
 let curGen = null; // {stop()}
 function stopGen() { if (curGen) curGen.stop(); }
 
-async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine }) {
+async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine, maxTok }) {
   const e = engine || pickEngine(images.length > 0);
   if (!e) throw new Error(t('errNoEngine'));
   const t0 = performance.now();
@@ -72,7 +72,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     try {
       const r = await http('POST', provUrl(p), {
         id, headers, mode: 'sse',
-        body: { model: e.model || p.models[0], messages: msgs, stream: true, temperature: +S.temp, ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
+        body: { model: e.model || p.models[0], messages: msgs, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
         onLine: l => {
           if (!l.startsWith('data:')) { errBody += l; return }
           const d = l.slice(5).trim(); if (d === '[DONE]') return;
@@ -156,8 +156,23 @@ const enabledTools = () => TOOLS.filter(x => !x.g || S.perms[x.g] !== 'off');
 const wsPath = p => 'workspace/' + String(p || '').replace(/^\/?(root\/)?workspace\/?/, '').replace(/\.\.+/g, '').replace(/^\/+/, '');
 const slugify = s => (String(s || '').toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, ' ').replace(/[_\s]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '').slice(0, 40)) || ('site-' + Date.now().toString(36));
 
+function bareTool(text) {
+  const re = /\{\s*"(?:name|tool)"\s*:\s*"([\w-]+)"/g;
+  for (let m; (m = re.exec(text));) {
+    if (!TOOLS.some(t => t.name === m[1])) continue;
+    let d = 0, q = false, esc = false, i = m.index;
+    for (; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') q = false; continue }
+      if (c === '"') q = true; else if (c === '{') d++; else if (c === '}' && --d === 0) break;
+    }
+    const raw = text.slice(m.index, i + 1);
+    if (jparse(raw, null)) return Object.assign([raw, raw], { index: m.index });
+  }
+  return null;
+}
 function parseTool(text) {
-  const m = text.match(/```tool\s*\n?([\s\S]*?)(```|$)/) || text.match(/<tool>([\s\S]*?)<\/tool>/);
+  const m = text.match(/```tool\s*\n?([\s\S]*?)(```|$)/) || text.match(/<tool>([\s\S]*?)<\/tool>/) || bareTool(text);
   if (!m) return null;
   let raw = m[1].trim();
   let j = jparse(raw, null);
@@ -299,13 +314,42 @@ const SITE_SYS = `You are a world-class web designer and front-end engineer.
 Output ONE complete production-ready index.html (HTML + CSS in <style> + JS in <script>), nothing else, inside a single \`\`\`html block.
 Requirements: modern premium design, responsive mobile-first, semantic HTML, smooth subtle animations, sticky header with nav, hero section, at least 4 rich content sections relevant to the request, call-to-action, contact section, footer. Use Google-free system fonts, CSS variables, gradients, rounded cards, good spacing and contrast. Real, specific copywriting (no lorem ipsum). Use inline SVG icons or emoji. Text language: same as the request.`;
 function siteImgHint() { return isOnline() ? '\nFor photos use <img src="https://image.pollinations.ai/prompt/{url-encoded English description}?width=1200&height=800&nologo=true" alt="..."> with object-fit:cover.' : '\nNo external images (offline): use CSS gradients, SVG and emoji.' }
+async function commonsImg(q, w) {
+  const u = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime|size&format=json&iiurlwidth=' + w + '&gsrsearch=' + encodeURIComponent(q.split(/\s+/).filter(Boolean).map(w => 'intitle:' + w).join(' ') + ' filetype:bitmap');
+  try {
+    const r = await http('GET', u, { headers: { 'User-Agent': 'ZorAI/1.0 (https://github.com/M7mdloverrr/zoor-ai)' } });
+    const pages = Object.values((jparse(r.body, {}).query || {}).pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+    const bad = /\b1[0-9]{3}\b|\(20[01][0-9]\)|book|page|scan|map|diagram|logo|drawing|illustration|poster|stamp|coat of arms|flag|icon|\.png$/i;
+    return pages.filter(p => !bad.test(p.title || '')).map(p => (p.imageinfo || [])[0]).filter(i => i && /jpeg|webp/.test(i.mime) && (i.width || 0) >= 900 && (i.width || 0) >= (i.height || 0)).map(i => (i.thumburl || i.url).split('?')[0]);
+  } catch { return [] }
+}
+async function siteImages(html) {
+  const re = /https:\/\/image\.pollinations\.ai\/prompt\/([^"'?)\s]+)(\?[^"')\s]*)?/g;
+  const found = [...new Set([...html.matchAll(re)].map(m => m[0]))];
+  if (!found.length || !isOnline()) return html;
+  const used = new Set();
+  const repl = await Promise.all(found.map(async (url, i) => {
+    const desc = decodeURIComponent(url.match(/prompt\/([^?]+)/)[1]).replace(/[^\p{L}\p{N}\s]/gu, ' ');
+    const words = desc.split(/\s+/).filter(w => w.length > 2 && !/^(photo|photography|image|cinematic|realistic|style|light|lighting|high|quality|detailed|view|shot|with|and|the|warm|soft|cozy|modern|beautiful|fresh|delicious|elegant|rustic|golden|stunning|professional|close|closeup|top|from|for|glowing|bright|dark|vibrant)$/i.test(w));
+    const w4 = words.slice(0, 4), cands = [];
+    for (const n of [3, 2]) for (let i = 0; i + n <= w4.length; i++) cands.push(w4.slice(i, i + n).join(' '));
+    cands.push(...[...w4].sort((x, y) => y.length - x.length));
+    for (const q of [...new Set(cands)].slice(0, 7)) {
+      const hits = (await commonsImg(q, 1280)).filter(h => !used.has(h));
+      if (hits.length) { used.add(hits[0]); return hits[0] }
+    }
+    return 'https://picsum.photos/seed/' + encodeURIComponent(words.slice(0, 2).join('-') + i) + '/1200/800';
+  }));
+  found.forEach((u, i) => { html = html.split(u).join(repl[i]) });
+  return html;
+}
 function extractHtml(t) {
   t = t.replace(/<think>[\s\S]*?<\/think>/g, '');
   const m = t.match(/```html\s*\n([\s\S]*?)(```|$)/i) || t.match(/```\s*\n(<!doctype[\s\S]*?)(```|$)/i);
   let h = m ? m[1] : t;
   const a = h.search(/<!doctype html|<html/i); if (a > 0) h = h.slice(a);
   const b = h.toLowerCase().lastIndexOf('</html>'); if (b > 0) h = h.slice(0, b + 7);
-  if (!/<\/html>/i.test(h)) h += '\n</body></html>';
+  if (!/<\/html>/i.test(h)) h = h.replace(/<[^>]*$/, '').replace(/```\s*$/, '') + '\n</body></html>';
   return h.trim();
 }
 const siteIntent = s => /(website|web ?site|landing ?page|home ?page|web ?page|portfolio site|موقع|صفحة ويب|صفحة هبوط|webseite|internetseite|homepage)/i.test(s) && /(make|build|create|generate|design|code|develop|اصنع|انشئ|أنشئ|اعمل|صمم|ابن|سوي|طور|erstell|bau|mach|generier|gestalt|entwickl|programmier)/i.test(s);
@@ -329,15 +373,16 @@ async function buildWebsite(a, view) {
     const sys = SITE_SYS + siteImgHint(), req = 'Website request: ' + prompt;
     let raw = '';
     const onTok = (all) => { const n = raw.length + all.length; step.progress(Math.min(.95, n / 12000)); step.label(`${t('site')} · ${(n / 1000).toFixed(1)}k`); haptic('tick') };
-    raw = (await gen({ system: sys, ctx: [], text: req, key: uid('site'), engine: eng, onTok })).text;
-    for (let i = 0; i < 3 && !/<\/html>/i.test(raw); i++) {
+    raw = (await gen({ system: sys, ctx: [], text: req, key: uid('site'), engine: eng, onTok, maxTok: 12000 })).text;
+    for (let i = 0, empty = 0; i < 5 && !/<\/html>/i.test(raw); i++) {
       const tail = raw.slice(-6000);
-      const more = (await gen({ system: sys, ctx: [{ role: 'user', text: req }, { role: 'assistant', text: tail }], text: 'Continue the code exactly where it stopped. Output only the remaining code, no repetition, no explanation, no code fence.', key: uid('site'), engine: eng, onTok: a => onTok(a) })).text;
+      const more = (await gen({ system: sys, ctx: [{ role: 'user', text: req }, { role: 'assistant', text: tail }], text: 'Continue the code exactly where it stopped. Output only the remaining code, no repetition, no explanation, no code fence.', key: uid('site'), engine: eng, maxTok: 12000, onTok: a => onTok(a) }).catch(() => ({ text: '' }))).text;
       const clean = more.replace(/^```\w*\n?/, '').replace(/```\s*$/, '');
-      if (!clean.trim()) break;
+      if (!clean.trim()) { if (++empty > 2) break; await sleep(3000); continue }
       raw += clean;
     }
     html = extractHtml(raw);
+    html = await siteImages(html);
     if (/pollinations\.ai/.test(html) && !/zor-img-fallback/.test(html)) html = html.replace(/<\/body>/i, `<script id="zor-img-fallback">document.querySelectorAll('img').forEach((im,i)=>{const f=()=>{im.onerror=null;im.src='https://picsum.photos/seed/'+encodeURIComponent((im.alt||'zor')+i)+'/1200/800'};if(im.complete&&!im.naturalWidth&&im.src)f();else im.addEventListener('error',f,{once:true})})</script>\n</body>`);
     if (html.length < 200) throw new Error('model returned no website');
     N.fsWrite(dir + '/index.html', html);
