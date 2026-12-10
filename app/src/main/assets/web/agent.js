@@ -397,11 +397,11 @@ function extractHtml(t) {
   return h.trim();
 }
 const siteIntent = s => /(website|web ?site|landing ?page|home ?page|web ?page|portfolio site|موقع|صفحة ويب|صفحة هبوط|webseite|internetseite|homepage)/i.test(s) && /(make|build|create|generate|design|code|develop|اصنع|انشئ|أنشئ|اعمل|صمم|ابن|سوي|طور|erstell|bau|mach|generier|gestalt|entwickl|programmier)/i.test(s);
-const MAKE_RE = /(make|create|generate|draw|paint|design|render|produce|give me|show me|اصنع|إصنع|انشئ|أنشئ|إنشاء|انشاء|ارسم|إرسم|اعمل|ولد|ولّد|سوي|صمم|اعطني|أعطني|erstell|generier|zeichne|mal |male|mach|gib mir|zeig mir)/i;
+const MAKE_RE = /(make|mak |creat|crate|genr?er?at|draw|paint|design|render|produce|give me|show me|اصنع|إصنع|انشئ|أنشئ|إنشاء|انشاء|ارسم|إرسم|اعمل|ولد|ولّد|سوي|صمم|اعطني|أعطني|erstell|generier|zeichne|mal |male|mach|gib mir|zeig mir)/i;
 const mediaIntent = s => {
   if (!MAKE_RE.test(s)) return null;
-  if (/(video|clip|movie|animation|فيديو|فديو|مقطع|فيلم|فلم|انيميشن|film|videoclip)/i.test(s)) return 'generate_video';
-  if (/(image|picture|photo|pic\b|drawing|illustration|wallpaper|logo|portrait|صورة|صوره|صور|رسمة|رسمه|لوحة|خلفية|شعار|bild|foto|zeichnung|grafik|illustration|hintergrund|logo)/i.test(s)) return 'generate_image';
+  if (/(video|\bv[iey]{1,2}d[eiy]{0,2}o?s?\b|vidoe|vdeo|clip|movie|animation|فيديو|فديو|فيدو|فيديوه|مقطع|فيلم|فلم|انيميشن|film|videoclip)/i.test(s)) return 'generate_video';
+  if (/(image|imag|imgae|img\b|pictur|pitcure|photo|foto|pic\b|drawing|illustration|wallpaper|logo|portrait|صورة|صوره|صور|رسمة|رسمه|لوحة|خلفية|شعار|bild|foto|zeichnung|grafik|illustration|hintergrund|logo)/i.test(s)) return 'generate_image';
   return null;
 };
 async function mediaPrompt(text, e, kind = 'image') {
