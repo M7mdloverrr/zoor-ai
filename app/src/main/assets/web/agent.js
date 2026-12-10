@@ -36,7 +36,7 @@ function loadLocal(m) {
 let curGen = null; // {stop()}
 function stopGen() { if (curGen) curGen.stop(); }
 
-async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine, maxTok }) {
+async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine, maxTok, onWait = () => {} }) {
   const e = engine || pickEngine(images.length > 0);
   if (!e) throw new Error(t('errNoEngine'));
   const t0 = performance.now();
@@ -83,7 +83,8 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
           if (piece) { if (first < 0) first = performance.now() - t0; out += piece; onTok(out, piece) }
         }
       });
-      if ((r.status === 429 || r.status >= 500) && !out && !stopped && attempt < 4) { UI.status(t('working')); await sleep(2500 * (attempt + 1)); continue }
+      const ra = +(((r.body || errBody).match(/retry after (\d+)\s*s/i) || [])[1]) || 0;
+      if ((r.status === 429 || (r.status === 402 && ra) || r.status >= 500) && !out && !stopped && attempt < 8) { const w = ra ? ra + 1 : 3 * (attempt + 1); onWait(w); UI.status(t('working')); await sleep(w * 1000); continue }
       if (r.status >= 400) { const j = jparse(r.body || errBody, {}); throw new Error((j.error?.message || j.error || r.body || errBody || ('HTTP ' + r.status)).toString().slice(0, 300)) }
       break;
     } catch (err) {
@@ -312,35 +313,16 @@ async function toolVideo(a, view) {
 // ================= website builder (one prompt -> live site) =================
 const SITE_SYS = `You are a world-class web designer and front-end engineer.
 Output ONE complete production-ready index.html (HTML + CSS in <style> + JS in <script>), nothing else, inside a single \`\`\`html block.
-Requirements: modern premium design, responsive mobile-first, semantic HTML, smooth subtle animations, sticky header with nav, hero section, at least 4 rich content sections relevant to the request, call-to-action, contact section, footer. Use Google-free system fonts, CSS variables, gradients, rounded cards, good spacing and contrast. Real, specific copywriting (no lorem ipsum). Use inline SVG icons or emoji. Text language: same as the request.`;
+Requirements: modern premium design, responsive mobile-first, semantic HTML, smooth subtle animations, sticky header with nav, hero section, at least 4 rich content sections relevant to the request, call-to-action, contact section, footer. Use Google-free system fonts, CSS variables, gradients, rounded cards, good spacing and contrast. Real, specific copywriting (no lorem ipsum). Use inline SVG icons or emoji. Text language: same as the request. Keep the whole file compact (under 14000 characters): concise CSS, no comments.`;
 function siteImgHint() { return isOnline() ? '\nFor photos use <img src="https://image.pollinations.ai/prompt/{url-encoded English description}?width=1200&height=800&nologo=true" alt="..."> with object-fit:cover.' : '\nNo external images (offline): use CSS gradients, SVG and emoji.' }
-async function commonsImg(q, w) {
-  const u = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=6&prop=imageinfo&iiprop=url|mime|size&format=json&iiurlwidth=' + w + '&gsrsearch=' + encodeURIComponent(q.split(/\s+/).filter(Boolean).map(w => 'intitle:' + w).join(' ') + ' filetype:bitmap');
-  try {
-    const r = await http('GET', u, { headers: { 'User-Agent': 'ZorAI/1.0 (https://github.com/M7mdloverrr/zoor-ai)' } });
-    const pages = Object.values((jparse(r.body, {}).query || {}).pages || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
-    const bad = /\b1[0-9]{3}\b|\(20[01][0-9]\)|book|page|scan|map|diagram|logo|drawing|illustration|poster|stamp|coat of arms|flag|icon|\.png$/i;
-    return pages.filter(p => !bad.test(p.title || '')).map(p => (p.imageinfo || [])[0]).filter(i => i && /jpeg|webp/.test(i.mime) && (i.width || 0) >= 900 && (i.width || 0) >= (i.height || 0)).map(i => (i.thumburl || i.url).split('?')[0]);
-  } catch { return [] }
-}
 async function siteImages(html) {
   const re = /https:\/\/image\.pollinations\.ai\/prompt\/([^"'?)\s]+)(\?[^"')\s]*)?/g;
   const found = [...new Set([...html.matchAll(re)].map(m => m[0]))];
-  if (!found.length || !isOnline()) return html;
-  const used = new Set();
-  const repl = await Promise.all(found.map(async (url, i) => {
-    const desc = decodeURIComponent(url.match(/prompt\/([^?]+)/)[1]).replace(/[^\p{L}\p{N}\s]/gu, ' ');
-    const words = desc.split(/\s+/).filter(w => w.length > 2 && !/^(photo|photography|image|cinematic|realistic|style|light|lighting|high|quality|detailed|view|shot|with|and|the|warm|soft|cozy|modern|beautiful|fresh|delicious|elegant|rustic|golden|stunning|professional|close|closeup|top|from|for|glowing|bright|dark|vibrant)$/i.test(w));
-    const w4 = words.slice(0, 4), cands = [];
-    for (const n of [3, 2]) for (let i = 0; i + n <= w4.length; i++) cands.push(w4.slice(i, i + n).join(' '));
-    cands.push(...[...w4].sort((x, y) => y.length - x.length));
-    for (const q of [...new Set(cands)].slice(0, 7)) {
-      const hits = (await commonsImg(q, 1280)).filter(h => !used.has(h));
-      if (hits.length) { used.add(hits[0]); return hits[0] }
-    }
-    return 'https://picsum.photos/seed/' + encodeURIComponent(words.slice(0, 2).join('-') + i) + '/1200/800';
-  }));
-  found.forEach((u, i) => { html = html.split(u).join(repl[i]) });
+  found.forEach((u, i) => {
+    const q = new URLSearchParams((u.split('?')[1] || ''));
+    const w = Math.min(+q.get('width') || 1200, 1920), h = Math.min(+q.get('height') || 800, 1920);
+    html = html.split(u).join(`https://picsum.photos/seed/${hash(u)}${i}/${w}/${h}`);
+  });
   return html;
 }
 function extractHtml(t) {
@@ -373,14 +355,16 @@ async function buildWebsite(a, view) {
     const sys = SITE_SYS + siteImgHint(), req = 'Website request: ' + prompt;
     let raw = '';
     const onTok = (all) => { const n = raw.length + all.length; step.progress(Math.min(.95, n / 12000)); step.label(`${t('site')} · ${(n / 1000).toFixed(1)}k`); haptic('tick') };
-    raw = (await gen({ system: sys, ctx: [], text: req, key: uid('site'), engine: eng, onTok, maxTok: 12000 })).text;
-    for (let i = 0, empty = 0; i < 5 && !/<\/html>/i.test(raw); i++) {
+    const onWait = sec => step.label(`${t('site')} · ${(raw.length / 1000).toFixed(1)}k · ${sec}s`);
+    raw = (await gen({ system: sys, ctx: [], text: req, key: uid('site'), engine: eng, onTok, onWait, maxTok: 12000 })).text;
+    for (let i = 0, empty = 0; i < 10 && !/<\/html>/i.test(raw); i++) {
       const tail = raw.slice(-6000);
-      const more = (await gen({ system: sys, ctx: [{ role: 'user', text: req }, { role: 'assistant', text: tail }], text: 'Continue the code exactly where it stopped. Output only the remaining code, no repetition, no explanation, no code fence.', key: uid('site'), engine: eng, maxTok: 12000, onTok: a => onTok(a) }).catch(() => ({ text: '' }))).text;
-      const clean = more.replace(/^```\w*\n?/, '').replace(/```\s*$/, '');
-      if (!clean.trim()) { if (++empty > 2) break; await sleep(3000); continue }
-      raw += clean;
+      const more = (await gen({ system: sys, ctx: [{ role: 'user', text: req }, { role: 'assistant', text: tail }], text: 'Continue the code exactly where it stopped. Output only the remaining code, no repetition, no explanation, no code fence.', key: uid('site'), engine: eng, maxTok: 12000, onWait, onTok: a => onTok(a) }).catch(() => ({ text: '' }))).text;
+      const clean = more.replace(/^\s*```\w*\n?/, '').replace(/```\s*$/, '');
+      if (!clean.trim()) { if (++empty > 1) break; await sleep(5000); continue }
+      if (/^\s*<!doctype|^\s*<html/i.test(clean)) raw = clean; else raw += clean;
     }
+    if (!/<\/html>/i.test(raw)) throw new Error(t('siteIncomplete'));
     html = extractHtml(raw);
     html = await siteImages(html);
     if (/pollinations\.ai/.test(html) && !/zor-img-fallback/.test(html)) html = html.replace(/<\/body>/i, `<script id="zor-img-fallback">document.querySelectorAll('img').forEach((im,i)=>{const f=()=>{im.onerror=null;im.src='https://picsum.photos/seed/'+encodeURIComponent((im.alt||'zor')+i)+'/1200/800'};if(im.complete&&!im.naturalWidth&&im.src)f();else im.addEventListener('error',f,{once:true})})</script>\n</body>`);
@@ -539,7 +523,10 @@ async function agentTurn(chat, userText, images, view) {
     const r = await gen({
       system: sys, ctx: chat.ctx, text, images: imgs, key, engine: e,
       onTok: (all) => {
-        const ti = all.indexOf('```tool');
+        let ti = all.indexOf('```tool');
+        const bj = all.search(/(^|\n)\s*(```(json)?\s*)?\{\s*("(name|tool)"|$)/);
+        if (bj >= 0 && (ti < 0 || bj < ti)) ti = bj;
+        if (ti < 0 && /^\s*(`{1,3}|\{)\s*$/.test(all)) ti = 0;
         if (ti >= 0) { if (!shownTool) { shownTool = true; view.stream(all.slice(0, ti), true) } return }
         view.stream(all, false);
       }
