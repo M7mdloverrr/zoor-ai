@@ -70,8 +70,8 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     // ---------- text to speech ----------
     private class Item(val gen: Int, val id: String, val file: File?, val text: String, val lang: String, val rate: Int)
     @Volatile private var gen = 0
-    private val synth = Executors.newSingleThreadExecutor()
-    private val queue = LinkedBlockingQueue<Item>()
+    private val synth = Executors.newFixedThreadPool(3)
+    private val queue = LinkedBlockingQueue<java.util.concurrent.Future<Item?>>()
     private var mp: MediaPlayer? = null
     private var tts: TextToSpeech? = null
     @Volatile private var ttsReady = false
@@ -80,8 +80,8 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     init {
         thread(isDaemon = true, name = "zor-player") {
             while (true) {
-                val it = queue.take()
-                if (it.gen != gen) { done(); continue }
+                val it = try { queue.take().get() } catch (_: Throwable) { null }
+                if (it == null || it.gen != gen) { done(); continue }
                 emit("tts", obj("id", it.id, "type", "start"))
                 if (it.file != null) playFile(it.file) else playSystem(it)
                 emit("tts", obj("id", it.id, "type", "end"))
@@ -95,20 +95,19 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     fun speak(id: String, text: String, voice: String, rate: Int, engine: String, online: Boolean) {
         val g = gen
         synchronized(this) { pending++ }
-        synth.execute {
-            if (g != gen) { done(); return@execute }
+        queue.put(synth.submit<Item?> {
+            if (g != gen) return@submit null
             val clean = text.replace(Regex("https?://\\S+"), " ").replace(Regex("[\\x{1F000}-\\x{1FAFF}\\x{2600}-\\x{27BF}\\x{FE0F}\\x{200D}]"), " ")
                 .replace(Regex("[*_#`>|~\\[\\]{}]"), " ").replace(Regex("[\\u064B-\\u0652\\u0670\\u0640]"), "").replace(Regex("\\s+"), " ").trim()
-            if (clean.isEmpty()) { done(); return@execute }
+            if (clean.isEmpty()) return@submit null
             val arabic = clean.any { it in '\u0600'..'\u06FF' }
             val lang = if (arabic) "ar" else voice.take(2)
             var f: File? = null
             val useG = online && gKey.isNotBlank() && System.currentTimeMillis() > gCool && (engine == "gemini" || engine == "auto")
             if (useG) f = try { gemini(clean) } catch (t: Throwable) { gCool = System.currentTimeMillis() + 90_000; null }
             if (f == null && engine != "system" && online) f = try { edge(clean, voice, rate) } catch (t: Throwable) { try { Thread.sleep(400); edge(clean, voice, rate) } catch (_: Throwable) { null } }
-            if (g != gen) { done(); return@execute }
-            queue.put(Item(g, id, f, clean, lang, rate))
-        }
+            if (g != gen) null else Item(g, id, f, clean, lang, rate)
+        })
     }
 
     fun stop() {
@@ -167,7 +166,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     @Volatile var gVoice = "Charon"
     @Volatile private var gCool = 0L
     @Volatile private var gModel = "gemini-3.8-flash-tts"
-    private val gHttp by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
+    private val gHttp by lazy { OkHttpClient.Builder().callTimeout(9, TimeUnit.SECONDS).build() }
 
     private fun gemini(text: String): File {
         fun body(m: String) = JSONObject()
@@ -177,7 +176,9 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", gVoice)))))
         var pcm = ByteArray(0)
         var wav = false
+        val t0 = System.currentTimeMillis()
         for (m in listOf(gModel, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts").distinct()) {
+            if (System.currentTimeMillis() - t0 > 6000) break
             val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
                 .header("x-goog-api-key", gKey)
                 .post(body(m).toString().toRequestBody("application/json".toMediaType())).build()

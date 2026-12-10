@@ -166,7 +166,7 @@ function liveView(m, el) {
     if (shown < target.length) raf = requestAnimationFrame(frame);
   };
   const v = {
-    stream(all, toolPending) { rmDots(); ensureSeg(); target = all; seg.t = all; if (Voice.on && m.segs.filter(x => x.k === 'text').length === 1) Voice.feed(all, false); if (!raf) raf = requestAnimationFrame(frame); if (toolPending) v.status(t('working')) },
+    stream(all, toolPending) { rmDots(); ensureSeg(); target = all; seg.t = all; if (Voice.on && m.segs.filter(x => x.k === 'text').length === 1) { Voice.feed(all, false); $('#vText').textContent = all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220) } if (!raf) raf = requestAnimationFrame(frame); if (toolPending) v.status(t('working')) },
     commitText(txt, r) {
       rmDots();
       txt = (txt || '').trim();
@@ -445,9 +445,10 @@ const Voice = {
     if (!text.trim()) return Voice.listen();
     Voice.set('thinking'); $('#vText').textContent = text;
     Voice.buf = ''; Voice.spoken = 0; Voice.pendingSpeech = 0;
-    const m = await send(text, [], { voice: true });
-    let full = m.segs.filter(s => s.k === 'text').map(s => s.t).join('\n');
-    if (!full.trim() && m.segs.some(s => s.k === 'err')) full = t('voiceErr');
+    let m = null;
+    try { m = await send(text, [], { voice: true }) } catch {}
+    let full = m ? m.segs.filter(s => s.k === 'text').map(s => s.t).join('\n') : '';
+    if (!full.trim() && (!m || m.segs.some(s => s.k === 'err'))) full = t('voiceErr');
     Voice.feed(full, true);
     if (!Voice.pendingSpeech && Voice.on) Voice.listen();
   },
@@ -455,17 +456,17 @@ const Voice = {
     if (!Voice.on) return;
     const clean = all.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
     const rest = clean.slice(Voice.spoken);
-    const parts = splitSentences(rest, !end);
+    const parts = splitSentences(rest, !end, Voice.spoken ? 40 : 12);
     for (const p of parts) { Voice.spoken += p.raw; if (p.s.trim()) { Voice.pendingSpeech++; ttsCfg(); N.ttsSpeak(uid('t'), p.s, Voice.voiceFor(p.s), S.voice.rate | 0, S.voice.engine) } }
   }
 };
-function splitSentences(text, keepTail = false) {
+function splitSentences(text, keepTail = false, minFirst = 40) {
   const out = []; const re = /[^.!?؟。\n]+[.!?؟。\n]+|[^.!?؟。\n]+$/g; let m; const arr = [];
   while ((m = re.exec(text))) arr.push(m[0]);
   if (keepTail && arr.length && !/[.!?؟。\n]\s*$/.test(arr[arr.length - 1])) arr.pop();
   // merge very short pieces for natural prosody
   let acc = '';
-  for (const s of arr) { acc += s; if (acc.trim().length > 40 || /\n/.test(s)) { out.push(acc); acc = '' } }
+  for (const s of arr) { acc += s; if (acc.trim().length > (out.length || !keepTail ? 40 : minFirst) || /\n/.test(s)) { out.push(acc); acc = '' } }
   if (acc && (!keepTail)) out.push(acc);
   if (!keepTail) return out.map(s => s.trim()).filter(Boolean);
   return out.map(s => ({ s: s.trim(), raw: s.length }));

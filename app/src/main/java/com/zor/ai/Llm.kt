@@ -105,7 +105,12 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                     override fun onDone() { done.countDown() }
                     override fun onError(throwable: Throwable) { if (!stopped) err = throwable.message ?: throwable.toString(); done.countDown() }
                 }, emptyMap())
-                done.await()
+                if (!done.await(240, java.util.concurrent.TimeUnit.SECONDS)) {
+                    try { conv?.cancelProcess() } catch (_: Throwable) {}
+                    done.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    if (err == null && chars == 0) err = "timeout"
+                    stopped = stopped || chars > 0
+                }
                 convCount = history.length() + 2
                 if (stopped || err != null) convCount = -1
                 val ms = SystemClock.elapsedRealtime() - t0

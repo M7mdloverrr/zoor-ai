@@ -74,11 +74,14 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     UI.status('');
     const id = uid('g');
     return await new Promise((res, rej) => {
+      let last = performance.now();
+      const wd = setInterval(() => { if (performance.now() - last > (first < 0 ? 150000 : 30000)) { clearInterval(wd); N.llmStop() } }, 2000);
       curGen = { stop() { stopped = true; N.llmStop() } };
       Z.waiters[id] = (ev, o) => {
-        if (ev === 'tok') { if (first < 0) first = performance.now() - t0; out += o.t; onTok(out, o.t) }
+        if (ev === 'tok') { last = performance.now(); if (first < 0) first = last - t0; out += o.t; onTok(out, o.t) }
         else if (ev === 'llmdone') {
-          delete Z.waiters[id]; curGen = null;
+          clearInterval(wd); delete Z.waiters[id]; curGen = null;
+          if (!out && !stopped && (!o.error || o.error === 'null')) return rej(new Error('timeout'));
           if (o.error && o.error !== 'null' && !o.stopped) rej(new Error(o.error === 'no_model' ? t('errNoEngine') : o.error));
           else res({ text: out, ms: performance.now() - t0, first, engine: e, stopped: stopped || o.stopped });
         }
@@ -98,19 +101,21 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     if (balHit) return;
     if (pend != null) { pend += piece; if (pend.length < 24 && !pend.includes('\n')) return; piece = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (!piece) return }
     if (first < 0) first = performance.now() - t0; out += piece;
-    if (held) { if (out.length < 140 && !out.includes('\n\n')) return; held = false; if (BALTXT.test(out)) { balHit = true; N.httpCancel(curId); return } piece = out }
+    if (held) { if (out.length < 70 && !out.includes('\n')) return; held = false; if (BALTXT.test(out)) { balHit = true; N.httpCancel(curId); return } piece = out }
     onTok(out, piece);
   };
-  let held = true, balHit = false, curId = '';
+  let held = p.nokey || p.id === 'pollen', balHit = false, curId = '', stall = false;
   const ep = stopEpoch;
   for (let attempt = 0; ; attempt++) {
-    const id = uid('h'); let errBody = ''; curId = id;
+    const id = uid('h'); let errBody = '', seen = performance.now(), got = false; curId = id; stall = false;
+    const wd = setInterval(() => { if (!stopped && performance.now() - seen > (got ? 20000 : 25000)) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
     try {
       const r = await http('POST', provUrl(p), {
         id, headers, mode: 'sse',
         body: { model: e.model || p.models[0], messages: send, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
         onLine: l => {
+          seen = performance.now(); got = true;
           if (!l.startsWith('data:')) { errBody += l; return }
           const d = l.slice(5).trim(); if (d === '[DONE]') return;
           const j = jparse(d, null); if (!j) return;
@@ -120,21 +125,24 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
           if (piece) emit(piece);
         }
       });
+      clearInterval(wd);
+      if (stall) throw Object.assign(new Error('timeout'), { status: 408 });
       if (balHit) { const er = new Error(out); er.status = 402; out = ''; throw er }
       if (held && out) { held = false; if (!BALTXT.test(out)) onTok(out, out) }
       const ra = +(((r.body || errBody).match(/retry after (\d+)\s*s/i) || [])[1]) || 0;
-      const lim = BAL.test(r.body || errBody) ? 0 : nextEngine(e, new Set(tried), { status: 404 }) ? 1 : 8;
+      const lim = BAL.test(r.body || errBody) ? 0 : nextEngine(e, new Set(tried), { status: 404 }) ? 0 : 8;
       if ((r.status === 429 || (r.status === 402 && ra) || r.status >= 500) && !out && !stopped && attempt < lim) { const w = ra ? ra + 1 : 3 * (attempt + 1); onWait(w); UI.status(t('working')); await sleep(w * 1000); continue }
       if (r.status >= 400) { const j = jparse(r.body || errBody, {}); const er = new Error((j.error?.message || j.error || r.body || errBody || ('HTTP ' + r.status)).toString().slice(0, 300)); er.status = r.status; throw er }
       if (!stopped && !out.trim()) { const j = jparse(errBody, {}); const er = new Error(String(j.error?.message || j.message || errBody || 'empty reply').slice(0, 300)); er.status = +(errBody.match(/raw_status_code"?:\s*(\d+)/) || [])[1] || (errBody ? 400 : 204); throw er }
       if (!stopped && BALTXT.test(out.slice(0, 700))) { const er = new Error(out); er.status = 402; out = ''; throw er }
       break;
     } catch (err0) {
-      let err = err0;
+      clearInterval(wd);
+      let err = stall ? Object.assign(new Error('timeout'), { status: 408 }) : err0;
       if (stopped) break;
       if (balHit) { balHit = false; err = Object.assign(new Error('balance'), { status: 402 }); out = ''; pend = null }
       if (pend) { out += pend; pend = null }
-      if (err.status !== 402 && netErr(err) && (attempt < 6 || !isOnline())) {
+      if (err.status !== 402 && err.status !== 408 && netErr(err) && (attempt < (out || !nextEngine(e, new Set(tried), { status: 404 }) ? 6 : 1) || !isOnline())) {
         UI.status(t('netWait'));
         if (!isOnline()) { onWait(0); await waitNet(Infinity, ep); attempt = 0 } else onWait(3 * (attempt + 1));
         await sleep(1500 * (attempt + 1));
@@ -171,7 +179,8 @@ function systemPrompt(chat, e, noTools) {
   const d = new Date();
   const style = { direct: 'Be direct and concise. Answer immediately. No preamble, no "Sure/Of course", do not restate the question, do not describe what you are going to do or what you did, never repeat yourself, no closing summary or offers.', balanced: 'Be clear and helpful with moderate detail. No filler, no repetition.', detailed: 'Give thorough, well-structured answers with examples. No filler, no repetition.' }[S.style] || '';
   const tiny = e && e.type === 'local' && (e.model.size || 0) < 1.2e9;
-  const tools = noTools || tiny ? [] : enabledTools();
+  const vLocal = typeof Voice !== 'undefined' && Voice.on && e && e.type === 'local';
+  const tools = noTools || tiny || vLocal ? [] : enabledTools();
   let s = `You are ${t('appName')} (Al-Deiri), a fast private AI agent inside the "${t('appName')}" app on the user's Samsung Galaxy S26 Ultra.
 ${style}
 Reply in the language the user writes in (app language: ${L}). Use Markdown. Put code in fenced blocks with the language name. Write complete, working code.
@@ -179,7 +188,7 @@ Today: ${d.toDateString()}. Internet: ${isOnline() ? 'online' : 'OFFLINE (only o
 Write correct, natural, well-spelled text; in Arabic use correct spelling and grammar and never merge or break words.
 Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry with a corrected call or another approach (up to 3 times) without asking the user. Check your code and facts before answering and silently correct mistakes.`;
   if (typeof Voice !== 'undefined' && Voice.on) {
-    s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. Talk like a real human friend, not a machine. Reply in exactly the same dialect the user speaks (Syrian, Jordanian, Gulf, Egyptian, Iraqi, MSA…), using that dialect's everyday words. Never add Arabic diacritics (tashkeel/harakat).`;
+    s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. Talk like a real human friend, not a machine. Reply in exactly the same dialect the user speaks (Syrian, Jordanian, Gulf, Egyptian, Iraqi, MSA…), using that dialect's everyday words. Never add Arabic diacritics (tashkeel/harakat). Keep it short: 1-3 sentences unless the user asks for detail.`;
   }
   if (S.name) s += `\nUser's name: ${S.name}.`;
   if (S.instructions) s += `\nUser instructions: ${S.instructions}`;
