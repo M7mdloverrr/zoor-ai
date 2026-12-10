@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Zor AI</title>
+<link rel="stylesheet" href="vendor/hljs-dark.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div id="app">
+  <aside id="side">
+    <div class="side-top">
+      <div class="searchbox"><svg viewBox="0 0 24 24"><path d="M10.5 4a6.5 6.5 0 015.2 10.4l4.4 4.4-1.4 1.4-4.4-4.4A6.5 6.5 0 1110.5 4zm0 2a4.5 4.5 0 100 9 4.5 4.5 0 000-9z"/></svg><input id="q" data-ph="search"></div>
+      <button class="icon" id="sideNew" title=""><svg viewBox="0 0 24 24"><path d="M15.7 3.3a2.4 2.4 0 013.4 0l1.6 1.6a2.4 2.4 0 010 3.4l-9.3 9.3-4.7 1.1 1.1-4.7 7.9-7.9zM4 20h16v2H4z"/></svg></button>
+    </div>
+    <nav class="side-nav">
+      <a data-go="newchat"><i class="ic logo-mini"></i><span data-t="newChat"></span></a>
+      <a data-go="projects"><i class="ic">▦</i><span data-t="projects"></span></a>
+      <a data-go="gallery"><i class="ic">◫</i><span data-t="gallery"></span></a>
+      <a data-go="terminal"><i class="ic">›_</i><span data-t="terminal"></span></a>
+      <a data-go="models"><i class="ic">◈</i><span data-t="models"></span></a>
+    </nav>
+    <div id="chatList"></div>
+    <div class="side-foot" data-go="settings"><div class="avatar" id="meAv">Z</div><div class="who"><b id="meName">Zor AI</b><small id="meSub"></small></div><span class="gear">⚙</span></div>
+  </aside>
+  <div id="scrim"></div>
+  <main id="main">
+    <header id="top">
+      <button class="icon" id="menuBtn"><svg viewBox="0 0 24 24"><path d="M3 7h18v2H3zm0 8h12v2H3z"/></svg></button>
+      <button id="modelChip"><span id="netDot" class="dot"></span><b>Zor</b><span id="modelName"></span><svg class="chev" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5z"/></svg></button>
+      <button class="icon" id="newBtn"><svg viewBox="0 0 24 24"><path d="M15.7 3.3a2.4 2.4 0 013.4 0l1.6 1.6a2.4 2.4 0 010 3.4l-9.3 9.3-4.7 1.1 1.1-4.7 7.9-7.9zM4 20h16v2H4z"/></svg></button>
+    </header>
+    <div id="scroll"><div id="msgs"></div><div id="spacer"></div></div>
+    <button id="toBottom" class="hidden">↓</button>
+    <footer id="composer">
+      <div id="attachRow" class="hidden"></div>
+      <div id="toolChips"></div>
+      <div class="cbox">
+        <button class="icon round" id="plusBtn"><svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg></button>
+        <textarea id="input" rows="1" data-ph="askAnything"></textarea>
+        <button class="icon round" id="micBtn"><svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 003-3V6a3 3 0 10-6 0v6a3 3 0 003 3zm5-3a5 5 0 01-10 0H5a7 7 0 006 6.9V21h2v-2.1A7 7 0 0019 12z"/></svg></button>
+        <button class="icon round prim" id="sendBtn"><svg class="i-voice" viewBox="0 0 24 24"><path d="M5 10h2v4H5zm4-3h2v10H9zm4-3h2v16h-2zm4 5h2v6h-2z"/></svg><svg class="i-send" viewBox="0 0 24 24"><path d="M12 4l7 7-1.4 1.4L13 7.8V20h-2V7.8l-4.6 4.6L5 11z"/></svg><svg class="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+      </div>
+    </footer>
+  </main>
+  <section id="page" class="hidden"><header class="ptop"><button class="icon" id="pageBack"><svg viewBox="0 0 24 24"><path d="M15.4 7.4L14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button><h2 id="pageTitle"></h2><div id="pageAct"></div></header><div id="pageBody"></div></section>
+  <div id="sheet" class="hidden"><div class="sheet-in"><div class="grab"></div><div id="sheetBody"></div></div></div>
+  <div id="voiceUI" class="hidden"><div class="vtop"><span id="vModel"></span><button class="icon" id="vClose">✕</button></div><div id="orb"><div class="o1"></div><div class="o2"></div><div class="o3"></div></div><div id="vState"></div><div id="vText"></div><div class="vbar"><button id="vMic" class="vbtn">🎙</button><button id="vEnd" class="vbtn red">✕</button></div></div>
+  <div id="toast"></div>
+</div>
+<script src="vendor/marked.min.js"></script>
+<script src="vendor/purify.min.js"></script>
+<script src="vendor/hljs.min.js"></script>
+<script src="i18n.js"></script>
+<script src="core.js"></script>
+<script src="agent.js"></script>
+<script src="ui.js"></script>
+<script src="pages.js"></script>
+</body>
+</html>
