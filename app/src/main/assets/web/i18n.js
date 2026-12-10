@@ -1,6 +1,6 @@
 window.I18N = {
 en: {
-  appName:'Al-Deiri', fixing:'Fixing a problem…', pressAgain:'Press back again to exit', switching:'Switching to', bgWork:'Al-Deiri is working…', bgDone:'Al-Deiri finished ✓', dev:'Developer: Mouhamad Almuhamad (محمد المحمد)',
+  appName:'Al-Deiri', fixing:'Fixing a problem…', pressAgain:'Press back again to exit', switching:'Switching to', voiceErr:'Sorry, that did not work. Say it again.', bgWork:'Al-Deiri is working…', bgDone:'Al-Deiri finished ✓', dev:'Developer: Mouhamad Almuhamad (محمد المحمد)',
   dir:'ltr', name:'English',
   newChat:'New chat', search:'Search chats', chats:'Chats', today:'Today', yesterday:'Yesterday', week:'Previous 7 days', older:'Older', pinned:'Pinned',
   askAnything:'Message Al-Deiri…', greeting:'What can I help with?', offline:'Offline', online:'Online', local:'On-device', cloud:'Cloud',
@@ -35,7 +35,7 @@ en: {
   errNoEngine:'No AI available: download an on-device model or connect to the internet.', errGeneric:'Something went wrong', version:'Version', device:'Device', backup:'Backup', import:'Import', webPreview:'Preview', run:'Run', camera:'Camera'
 },
 ar: {
-  appName:'الديري', fixing:'جارٍ إصلاح المشكلة…', pressAgain:'اضغط رجوع مرة تانية للخروج', switching:'عم ينتقل لـ', bgWork:'الديري عم يشتغل…', bgDone:'الديري خلّص ✓', dev:'المطوّر: محمد المحمد (Mouhamad Almuhamad)',
+  appName:'الديري', fixing:'جارٍ إصلاح المشكلة…', pressAgain:'اضغط رجوع مرة تانية للخروج', switching:'عم ينتقل لـ', voiceErr:'معلش، ما زبطت. عيدها مرة تانية.', bgWork:'الديري عم يشتغل…', bgDone:'الديري خلّص ✓', dev:'المطوّر: محمد المحمد (Mouhamad Almuhamad)',
   dir:'rtl', name:'العربية',
   newChat:'محادثة جديدة', search:'ابحث في المحادثات', chats:'المحادثات', today:'اليوم', yesterday:'أمس', week:'آخر 7 أيام', older:'أقدم', pinned:'مثبتة',
   askAnything:'اكتب رسالة للديري…', greeting:'كيف يمكنني مساعدتك؟', offline:'بدون إنترنت', online:'متصل', local:'على الجهاز', cloud:'سحابي',
@@ -70,7 +70,7 @@ ar: {
   errNoEngine:'لا يوجد ذكاء متاح: حمّل نموذجاً على الجهاز أو اتصل بالإنترنت.', errGeneric:'حدث خطأ', version:'الإصدار', device:'الجهاز', backup:'نسخ احتياطي', import:'استيراد', webPreview:'معاينة', run:'تشغيل', camera:'الكاميرا'
 },
 de: {
-  appName:'Al-Deiri', fixing:'Behebe ein Problem…', pressAgain:'Zum Beenden nochmal zurück drücken', switching:'Wechsle zu', bgWork:'Al-Deiri arbeitet…', bgDone:'Al-Deiri ist fertig ✓', dev:'Entwickler: Mouhamad Almuhamad (محمد المحمد)',
+  appName:'Al-Deiri', fixing:'Behebe ein Problem…', pressAgain:'Zum Beenden nochmal zurück drücken', switching:'Wechsle zu', voiceErr:'Das hat nicht geklappt. Sag es bitte nochmal.', bgWork:'Al-Deiri arbeitet…', bgDone:'Al-Deiri ist fertig ✓', dev:'Entwickler: Mouhamad Almuhamad (محمد المحمد)',
   dir:'ltr', name:'Deutsch',
   newChat:'Neuer Chat', search:'Chats durchsuchen', chats:'Chats', today:'Heute', yesterday:'Gestern', week:'Letzte 7 Tage', older:'Älter', pinned:'Angeheftet',
   askAnything:'Nachricht an Al-Deiri…', greeting:'Wobei kann ich helfen?', offline:'Offline', online:'Online', local:'Auf dem Gerät', cloud:'Cloud',

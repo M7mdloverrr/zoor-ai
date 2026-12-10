@@ -446,7 +446,8 @@ const Voice = {
     Voice.set('thinking'); $('#vText').textContent = text;
     Voice.buf = ''; Voice.spoken = 0; Voice.pendingSpeech = 0;
     const m = await send(text, [], { voice: true });
-    const full = m.segs.filter(s => s.k === 'text').map(s => s.t).join('\n');
+    let full = m.segs.filter(s => s.k === 'text').map(s => s.t).join('\n');
+    if (!full.trim() && m.segs.some(s => s.k === 'err')) full = t('voiceErr');
     Voice.feed(full, true);
     if (!Voice.pendingSpeech && Voice.on) Voice.listen();
   },

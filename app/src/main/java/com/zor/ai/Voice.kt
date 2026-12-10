@@ -166,6 +166,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     @Volatile var gKey = ""
     @Volatile var gVoice = "Charon"
     @Volatile private var gCool = 0L
+    @Volatile private var gModel = "gemini-3.8-flash-tts"
     private val gHttp by lazy { OkHttpClient.Builder().callTimeout(30, TimeUnit.SECONDS).build() }
 
     private fun gemini(text: String): File {
@@ -174,16 +175,27 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
                 "Say this like a real, warm person talking casually, with natural rhythm and emotion. Keep the exact dialect and accent the text is written in:\n$text")))))
             .put("generationConfig", JSONObject().put("responseModalities", org.json.JSONArray().put("AUDIO"))
                 .put("speechConfig", JSONObject().put("voiceConfig", JSONObject().put("prebuiltVoiceConfig", JSONObject().put("voiceName", gVoice)))))
-        val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent")
-            .header("x-goog-api-key", gKey)
-            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        val pcm = gHttp.newCall(req).execute().use { r ->
-            if (!r.isSuccessful) throw RuntimeException("gemini ${r.code}")
-            val d = JSONObject(r.body!!.string()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-                .getJSONArray("parts").getJSONObject(0).getJSONObject("inlineData").getString("data")
-            android.util.Base64.decode(d, android.util.Base64.DEFAULT)
+        var pcm = ByteArray(0)
+        var wav = false
+        for (m in listOf(gModel, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts").distinct()) {
+            val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
+                .header("x-goog-api-key", gKey)
+                .post(body.toString().toRequestBody("application/json".toMediaType())).build()
+            val ok = try {
+                gHttp.newCall(req).execute().use { r ->
+                    if (!r.isSuccessful) false else {
+                        val d = JSONObject(r.body!!.string()).getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
+                            .getJSONArray("parts").getJSONObject(0).getJSONObject("inlineData")
+                        wav = d.optString("mimeType").contains("wav")
+                        pcm = android.util.Base64.decode(d.getString("data"), android.util.Base64.DEFAULT)
+                        pcm.isNotEmpty()
+                    }
+                }
+            } catch (_: Throwable) { false }
+            if (ok) { gModel = m; break }
         }
         if (pcm.isEmpty()) throw RuntimeException("no audio")
+        if (wav) { val f = File(ctx.cacheDir, "tts_${System.nanoTime()}.wav"); f.writeBytes(pcm); return f }
         val rate = 24000
         val h = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
         h.put("RIFF".toByteArray()).putInt(36 + pcm.size).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
