@@ -41,6 +41,7 @@ function loadLocal(m) {
 
 let curGen = null; // {stop()}
 const BAL = /need a subscription|subscription (is )?required|credit balance|needs about \$[\d.]+ available|top ?up\b|complete a quest|insufficient[_ ](balance|credit|quota|funds)|out of credits|exceeded your current quota|quota exceeded|payment required|resource_exhausted/i;
+const BALTXT = /needs about \$[\d.]+ available|complete a quest|rest of your balance|pollinations account|insufficient[_ ](balance|credit|quota)|you need a subscription|out of credits/i;
 const badProv = {};
 function nextEngine(e, tried, err) {
   if (e.type === 'cloud') {
@@ -94,12 +95,16 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
   if (k) headers.Authorization = 'Bearer ' + k;
   let think = '', send = msgs, pend = null;
   const emit = piece => {
+    if (balHit) return;
     if (pend != null) { pend += piece; if (pend.length < 24 && !pend.includes('\n')) return; piece = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (!piece) return }
-    if (first < 0) first = performance.now() - t0; out += piece; onTok(out, piece);
+    if (first < 0) first = performance.now() - t0; out += piece;
+    if (held) { if (out.length < 140 && !out.includes('\n\n')) return; held = false; if (BALTXT.test(out)) { balHit = true; N.httpCancel(curId); return } piece = out }
+    onTok(out, piece);
   };
+  let held = true, balHit = false, curId = '';
   const ep = stopEpoch;
   for (let attempt = 0; ; attempt++) {
-    const id = uid('h'); let errBody = '';
+    const id = uid('h'); let errBody = ''; curId = id;
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
     try {
       const r = await http('POST', provUrl(p), {
@@ -115,17 +120,21 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
           if (piece) emit(piece);
         }
       });
+      if (balHit) { const er = new Error(out); er.status = 402; out = ''; throw er }
+      if (held && out) { held = false; if (!BALTXT.test(out)) onTok(out, out) }
       const ra = +(((r.body || errBody).match(/retry after (\d+)\s*s/i) || [])[1]) || 0;
       const lim = BAL.test(r.body || errBody) ? 0 : nextEngine(e, new Set(tried), { status: 404 }) ? 1 : 8;
       if ((r.status === 429 || (r.status === 402 && ra) || r.status >= 500) && !out && !stopped && attempt < lim) { const w = ra ? ra + 1 : 3 * (attempt + 1); onWait(w); UI.status(t('working')); await sleep(w * 1000); continue }
       if (r.status >= 400) { const j = jparse(r.body || errBody, {}); const er = new Error((j.error?.message || j.error || r.body || errBody || ('HTTP ' + r.status)).toString().slice(0, 300)); er.status = r.status; throw er }
       if (!stopped && !out.trim()) { const j = jparse(errBody, {}); const er = new Error(String(j.error?.message || j.message || errBody || 'empty reply').slice(0, 300)); er.status = +(errBody.match(/raw_status_code"?:\s*(\d+)/) || [])[1] || (errBody ? 400 : 204); throw er }
-      if (!stopped && /needs about \$[\d.]+ available|complete a quest|rest of your balance|pollinations account|insufficient[_ ](balance|credit|quota)|you need a subscription|out of credits/i.test(out.slice(0, 700))) { const er = new Error(out); er.status = 402; out = ''; throw er }
+      if (!stopped && BALTXT.test(out.slice(0, 700))) { const er = new Error(out); er.status = 402; out = ''; throw er }
       break;
-    } catch (err) {
+    } catch (err0) {
+      let err = err0;
       if (stopped) break;
+      if (balHit) { balHit = false; err = Object.assign(new Error('balance'), { status: 402 }); out = ''; pend = null }
       if (pend) { out += pend; pend = null }
-      if (netErr(err) && (attempt < 6 || !isOnline())) {
+      if (err.status !== 402 && netErr(err) && (attempt < 6 || !isOnline())) {
         UI.status(t('netWait'));
         if (!isOnline()) { onWait(0); await waitNet(Infinity, ep); attempt = 0 } else onWait(3 * (attempt + 1));
         await sleep(1500 * (attempt + 1));
