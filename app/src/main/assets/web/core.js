@@ -82,7 +82,7 @@ const DEFAULTS = {
   engine: 'auto', localModel: null, cloud: { provider: 'zor', model: 'openai' }, gpu: true, ctx: 0, temp: 0.7,
   name: '', instructions: '', style: 'direct', autoTitle: true, followups: true, learn: true, autoSum: true, maxSteps: 10,
   voice: { engine: 'auto', ar: 'ar-JO-TaimNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', g: 'Charon', rate: 0, autoSpeak: false },
-  perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'allow', storage: 'ask', memory: 'allow' },
+  perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'allow', storage: 'ask', memory: 'allow', notes: 'allow' },
   imgProv: 'auto', imgModel: null, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
 };
 const S = window.S = Object.assign(structuredClone(DEFAULTS), KV.get('settings', {}));
@@ -95,6 +95,13 @@ const saveK = () => KV.set('keys', K);
 const ttsCfg = () => { try { N.ttsConfig && N.ttsConfig(K.gemini || '', S.voice.g || 'Charon') } catch {} };
 let MEM = KV.get('memory', []);
 const saveMem = () => KV.set('memory', MEM);
+const Notes = {
+  all: () => KV.get('notes', []),
+  save(l) { KV.set('notes', l) },
+  add(text, title) { const n = { id: uid('n'), title: (title || '').trim() || String(text).split('\n')[0].slice(0, 50), text: String(text), u: Date.now() }; Notes.save([n, ...Notes.all()]); return n },
+  del(id) { Notes.save(Notes.all().filter(n => n.id !== id)) },
+  find(q) { q = (q || '').toLowerCase(); return Notes.all().filter(n => !q || (n.title + ' ' + n.text).toLowerCase().includes(q)) }
+};
 
 // ---------- i18n ----------
 const t = k => (I18N[S.lang || 'en'] || I18N.en)[k] ?? I18N.en[k] ?? k;

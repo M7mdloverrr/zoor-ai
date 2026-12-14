@@ -194,6 +194,7 @@ Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry wi
   if (chat && chat.project) { const pj = Projects.get(chat.project); if (pj) { s += `\nThis chat belongs to the project "${pj.name}"${pj.desc ? ': ' + pj.desc : ''}.`; const ps = Projects.summary(pj.id); if (ps) s += `\nProject notes from earlier chats:\n${ps}`; } }
   if (S.name) s += `\nUser's name: ${S.name}.`;
   if (S.instructions) s += `\nUser instructions: ${S.instructions}`;
+  { const nn = Notes.all().length; if (nn && S.perms.notes !== 'off') s += `\nThe user has ${nn} saved notes; read them with the notes tool when relevant.`; }
   if (MEM.length) s += `\nFacts you remember about the user:\n- ${MEM.slice(-40).join('\n- ')}`;
   if (chat && chat.summary) s += `\nSummary of the earlier part of this conversation:\n${chat.summary}`;
   if (tools.length) {
@@ -225,6 +226,7 @@ const TOOLS = [
   { name: 'build_website', g: 'files', args: 'prompt, name?, deploy?', desc: 'design a complete website and optionally deploy it live (GitHub + Vercel)', run: (a, v) => buildWebsite(a, v) },
   { name: 'deploy_project', g: 'deploy', net: 1, args: 'name', desc: 'deploy workspace/sites/<name> live and return the URL', run: (a, v) => deployProject(slugify(a.name), v).then(r => JSON.stringify(r)) },
   { name: 'github', g: 'git', net: 1, args: 'action: list_repos|create_repo|push_dir, repo?, dir?, private?, message?', desc: 'GitHub: list repos, create repo, push a workspace folder', run: a => githubTool(a) },
+  { name: 'notes', g: 'notes', args: 'action: add|list|search|edit|delete|samsung, text?, title?, query?, id?', desc: "the user's notes: add a note, list/search to read them, edit/delete by id, samsung = also save the note to Samsung Notes", run: a => notesTool(a) },
   { name: 'phone_files', g: 'storage', args: 'action: list|find|organize|move|copy|rename|mkdir|delete, path (relative to phone storage, e.g. Download), to?, query?', desc: 'manage files on the phone storage (Download, Documents, DCIM, Pictures…); organize sorts a folder into Images/Videos/Audio/Documents/Archives/Apps/Other', run: a => phoneFiles(a) },
   { name: 'phone', g: 'phone', args: 'action: alarm|timer|calendar|dial|sms|email|maps|app|url, + fields (hour,minute,label | seconds | title,start(ms) | number,text | to,subject | query | name | url)', desc: 'control the phone (opens the right app)', run: a => phoneTool(a) }
 ];
@@ -323,6 +325,15 @@ async function linuxRun(cmd) {
   if (!st.installed) { await Linux.install(); }
   const r = await shell(cmd, 300);
   return `exit ${r.code}\n${(r.out || '').slice(-8000)}`;
+}
+function notesTool(a) {
+  const act = a.action || 'list';
+  if (act === 'add') { const n = Notes.add(a.text || a.title || '', a.title); return 'saved note ' + n.id }
+  if (act === 'list' || act === 'search') { const l = Notes.find(a.query); return l.length ? l.slice(0, 40).map(n => `[${n.id}] ${n.title} (${new Date(n.u).toLocaleDateString()}):\n${n.text.slice(0, 1500)}`).join('\n\n') : 'no notes' }
+  if (act === 'edit') { const l = Notes.all(), n = l.find(x => x.id === a.id); if (!n) return 'not found'; if (a.text) n.text = a.text; if (a.title) n.title = a.title; n.u = Date.now(); Notes.save(l); return 'updated' }
+  if (act === 'delete') { Notes.del(a.id); return 'deleted' }
+  if (act === 'samsung') { if (a.text) Notes.add(a.text, a.title); return N.phone('note', JSON.stringify({ title: a.title || '', text: a.text || '' })) }
+  return 'unknown action';
 }
 async function phoneFiles(a) {
   if (!N.sdPerm()) { await new Promise(r => { const f = () => { Z.handlers.perm = Z.handlers.perm.filter(x => x !== f); r() }; Z.listen('perm', f) }); if (!N.sdPerm()) return 'error: storage permission denied' }

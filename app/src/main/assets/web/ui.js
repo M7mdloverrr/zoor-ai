@@ -338,7 +338,7 @@ function renderAttach() {
   updateSendBtn();
 }
 Z.listen('pick', o => { (o.files || []).forEach(f => attachments.push(f)); renderAttach() });
-Z.listen('share', o => { if (o.text) { $('#input').value = o.text; autoGrow() } if (o.file) { attachments.push(o.file); renderAttach() } });
+Z.listen('share', o => { if (o.bubble) { Pages.closeAll(); if (o.bubble === 'voice') { if (!Voice.on) Voice.open() } else { newChat(); setTimeout(() => $('#input').focus(), 300) } return } if (o.text) { $('#input').value = o.text; autoGrow() } if (o.file) { attachments.push(o.file); renderAttach() } });
 const MODES = { image: ['🎨', 'sugImg'], video: ['🎬', 'sugVid'], site: ['🧱', 'site'], search: ['🔎', 'permWeb'] };
 function setForced(k) {
   forced = k;
@@ -539,7 +539,9 @@ Z.back = () => {
 let wasOnline = isOnline();
 setInterval(() => { const o = isOnline(); if (o !== wasOnline) { wasOnline = o; refreshChip(); toast(o ? t('online') : t('offline')); if (o) flushPendingDeploys() } }, 4000);
 
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshChip() });
+const syncBubble = ask => { try { if (N.bubble && N.bubble(!!S.bubble, !!ask) === 'perm' && ask) toast(t('bubblePerm')) } catch {} };
+syncBubble(false);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshChip(); syncBubble(false) } });
 
 function boot() {
   if (!S.lang) { const l = info().lang; S.lang = ['ar', 'de', 'en'].includes(l) ? l : 'en'; saveS() }

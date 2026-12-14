@@ -39,6 +39,7 @@ const Pages = window.Pages = {
     p.after && p.after($('#pageBody'));
   },
   back() { if (stack.length && stack[stack.length - 1].noBack) return; const p = stack.pop(); p && p.onClose && p.onClose(); if (stack.length) Pages.render(stack[stack.length - 1]); else { $('#page').classList.add('hidden'); applyLang(); refreshChip(); renderChatList() } },
+  closeAll() { for (let i = stack.length; i > 0; i--) Pages.back() },
   refresh() { const p = stack[stack.length - 1]; if (p) Pages.render(p) },
 
   // ---------- onboarding ----------
@@ -69,6 +70,7 @@ const Pages = window.Pages = {
         ${R.link('integrations', '🔗', t('integrations'), (K.github ? '🐙' : '') + (K.vercel ? '▲' : ''))}
         ${R.link('permissions', '🛡', t('permissions'))}
         ${R.link('memory', '🧠', t('memory'), MEM.length || '')}
+        ${R.sw('bubble', t('bubble'), t('bubbleH'))}
         ${R.link('voiceSettings', '🎙', t('voiceSet'))}
         ${R.link('terminal', '›_', t('linux'))}
       </div>
@@ -107,7 +109,7 @@ const Pages = window.Pages = {
       <p style="text-align:center;color:var(--tx3);font-size:12px;margin-top:18px">${t('appName')} v${esc(inf.version)} · ${esc(inf.abi)}<br>${t('dev')}</p>`,
       root => {
         fmts.font = x => x + 'px'; fmts.temp = x => (+x).toFixed(2);
-        bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') N.llmUnload() });
+        bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') N.llmUnload(); if (p === 'bubble') syncBubble(true) });
         $('#langSeg', root).onclick = ev => { const b = ev.target.closest('button'); if (!b) return; S.lang = b.dataset.l; saveS(); applyLang(); $('#pageTitle').textContent = t('settings'); stack[stack.length - 1].title = t('settings'); Pages.refresh() };
         $('#colors', root).onclick = ev => { const b = ev.target.closest('button'); if (!b) return; S.accent = b.dataset.c; saveS(); applyTheme(); Pages.refresh() };
         $('#unload', root).onclick = () => { N.llmUnload(); toast(t('done')) };
@@ -190,7 +192,7 @@ const Pages = window.Pages = {
 
   // ---------- permissions ----------
   permissions() {
-    const g = [['web', 'permWeb', '🔎'], ['files', 'permFiles', '📁'], ['linux', 'permLinux', '›_'], ['git', 'permGit', '🐙'], ['deploy', 'permDeploy', '🚀'], ['media', 'permMedia', '🎨'], ['phone', 'permPhone', '📱'], ['storage', 'permStorage', '🗂'], ['memory', 'permMemory', '🧠']];
+    const g = [['web', 'permWeb', '🔎'], ['files', 'permFiles', '📁'], ['linux', 'permLinux', '›_'], ['git', 'permGit', '🐙'], ['deploy', 'permDeploy', '🚀'], ['media', 'permMedia', '🎨'], ['phone', 'permPhone', '📱'], ['notes', 'permNotes', '📝'], ['storage', 'permStorage', '🗂'], ['memory', 'permMemory', '🧠']];
     Pages.open(t('permissions'), () => `<div class="list">${g.map(([k, l, i]) => `<div class="row" style="flex-wrap:wrap"><span class="ri">${i}</span><div class="lbl">${t(l)}</div>${R.seg('perms.' + k, '', [['allow', t('permAllow')], ['ask', t('permAsk')], ['off', t('permOff')]]).replace(/^<div class="row"><div class="lbl"><\/div>/, '').replace(/<\/div>$/, '')}</div>`).join('')}</div>`, root => bindRows(root));
   },
 
@@ -199,6 +201,20 @@ const Pages = window.Pages = {
     Pages.open(t('memory'), () => `${R.sw('learn', t('learn'))}<div class="list" style="margin-top:10px">${MEM.length ? MEM.map((m, i) => `<div class="row"><div class="lbl">${esc(m)}</div><button class="btn red" data-i="${i}">✕</button></div>`).join('') : `<div class="row"><div class="lbl" style="color:var(--tx3)">${t('memEmpty')}</div></div>`}</div>
       <div style="display:flex;gap:8px;margin-top:12px"><input id="memIn" placeholder="${t('memAdd')}"><button class="btn acc" id="memAdd">＋</button></div>`,
       root => { bindRows(root); root.onclick = ev => { const b = ev.target.closest('[data-i]'); if (b) { MEM.splice(+b.dataset.i, 1); saveMem(); Pages.refresh() } }; $('#memAdd', root).onclick = () => { const v = $('#memIn', root).value.trim(); if (v) { MEM.push(v); saveMem(); Pages.refresh() } } });
+  },
+
+  notes() {
+    Pages.open(t('notes'), () => {
+      const l = Notes.all();
+      return `<div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px"><textarea id="noteIn" rows="3" placeholder="${t('noteAdd')}"></textarea><button class="btn acc" id="noteAdd">＋ ${t('noteAdd')}</button></div>
+        <div class="list">${l.length ? l.map(n => `<div class="row" data-n="${n.id}" style="align-items:flex-start"><div class="lbl"><b>${esc(n.title)}</b><small style="white-space:pre-wrap">${esc(n.text.slice(0, 400))}</small></div><button class="btn" data-sn="${n.id}">📤</button><button class="btn red" data-nd="${n.id}">✕</button></div>`).join('') : `<div class="row"><div class="lbl" style="color:var(--tx3)">${t('empty')}</div></div>`}</div>`;
+    }, root => {
+      root.onclick = ev => {
+        if (ev.target.id === 'noteAdd') { const v = $('#noteIn', root).value.trim(); if (v) { haptic(); Notes.add(v); Pages.refresh() } return }
+        const d = ev.target.closest('[data-nd]'); if (d) { Notes.del(d.dataset.nd); Pages.refresh(); return }
+        const s = ev.target.closest('[data-sn]'); if (s) { const n = Notes.all().find(x => x.id === s.dataset.sn); if (n) N.phone('note', JSON.stringify({ title: n.title, text: n.text })) }
+      };
+    });
   },
 
   // ---------- voice ----------

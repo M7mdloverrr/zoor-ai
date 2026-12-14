@@ -93,6 +93,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handleShare(i) }
 
     private fun handleShare(i: Intent?) {
+        i?.getStringExtra("bubble")?.let { m -> i.removeExtra("bubble"); val o = JSONObject().put("bubble", m); if (ready) emit("share", o) else pendingShare = o; return }
         if (i?.action != Intent.ACTION_SEND) return
         val o = JSONObject()
         i.getStringExtra(Intent.EXTRA_TEXT)?.let { o.put("text", it) }
@@ -104,8 +105,8 @@ class MainActivity : Activity() {
         web.evaluateJavascript("window.Z?Z.back():false") { r -> if (r != "true") moveTaskToBack(true) }
     }
 
-    override fun onResume() { super.onResume(); Bg.visible = true }
-    override fun onPause() { Bg.visible = false; super.onPause() }
+    override fun onResume() { super.onResume(); Bg.visible = true; Bubble.hidden(true) }
+    override fun onPause() { Bg.visible = false; Bubble.hidden(false); super.onPause() }
 
     override fun onDestroy() { llm.unloadNow(); voice.release(); linux.termKill(); super.onDestroy() }
 
@@ -271,6 +272,14 @@ class MainActivity : Activity() {
             var f = 0; if (light) { f = f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR }
             @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = f }
         }
+        @JavascriptInterface fun bubble(on: Boolean, ask: Boolean): String {
+            if (!on) { Bubble.stop(this@MainActivity); return "off" }
+            if (!android.provider.Settings.canDrawOverlays(this@MainActivity)) {
+                if (ask) runOnUiThread { try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (_: Throwable) {} }
+                return "perm"
+            }
+            Bubble.start(this@MainActivity); Bubble.hidden(Bg.visible); return "ok"
+        }
         @JavascriptInterface fun sdPerm(): Boolean {
             if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true
             runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_PERM) }; return false
@@ -286,6 +295,9 @@ class MainActivity : Activity() {
                 "sms" -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + a.optString("number"))).putExtra("sms_body", a.optString("text"))
                 "email" -> Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:" + a.optString("to"))).putExtra(Intent.EXTRA_SUBJECT, a.optString("subject")).putExtra(Intent.EXTRA_TEXT, a.optString("text"))
                 "maps" -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=" + Uri.encode(a.optString("query"))))
+                "note" -> Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, a.optString("title")).putExtra(Intent.EXTRA_TEXT, a.optString("text")).let { s ->
+                    val sn = Intent(s).setPackage("com.samsung.android.app.notes")
+                    if (sn.resolveActivity(packageManager) != null) sn else Intent.createChooser(s, "الديري") }
                 "url" -> Intent(Intent.ACTION_VIEW, Uri.parse(a.optString("url")))
                 "app" -> {
                     val q = a.optString("name").lowercase()
