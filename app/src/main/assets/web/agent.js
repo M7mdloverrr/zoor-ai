@@ -35,7 +35,7 @@ function loadLocal(m) {
     const off = () => { Z.handlers.llm = Z.handlers.llm.filter(x => x !== f) };
     Z.listen('llm', f);
     UI.status(t('loading'));
-    N.llmLoad(modelPath(m), !!S.gpu, Math.min(S.ctx, m.ctx), !!m.vision);
+    N.llmLoad(modelPath(m), !!S.gpu, ctxOf(m), !!m.vision);
   });
 }
 
@@ -190,6 +190,8 @@ Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry wi
   if (typeof Voice !== 'undefined' && Voice.on) {
     s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. Talk like a real human friend, not a machine. Reply in exactly the same dialect the user speaks (Syrian, Jordanian, Gulf, Egyptian, Iraqi, MSA…), using that dialect's everyday words. Never add Arabic diacritics (tashkeel/harakat). Keep it short: 1-3 sentences unless the user asks for detail.`;
   }
+  s += `\nYou were made by the developer محمد المحمد (Mouhamad Almuhamad). If asked who made, built or developed you or this app, say so.`;
+  if (chat && chat.project) { const pj = Projects.get(chat.project); if (pj) { s += `\nThis chat belongs to the project "${pj.name}"${pj.desc ? ': ' + pj.desc : ''}.`; const ps = Projects.summary(pj.id); if (ps) s += `\nProject notes from earlier chats:\n${ps}`; } }
   if (S.name) s += `\nUser's name: ${S.name}.`;
   if (S.instructions) s += `\nUser instructions: ${S.instructions}`;
   if (MEM.length) s += `\nFacts you remember about the user:\n- ${MEM.slice(-40).join('\n- ')}`;
@@ -223,6 +225,7 @@ const TOOLS = [
   { name: 'build_website', g: 'files', args: 'prompt, name?, deploy?', desc: 'design a complete website and optionally deploy it live (GitHub + Vercel)', run: (a, v) => buildWebsite(a, v) },
   { name: 'deploy_project', g: 'deploy', net: 1, args: 'name', desc: 'deploy workspace/sites/<name> live and return the URL', run: (a, v) => deployProject(slugify(a.name), v).then(r => JSON.stringify(r)) },
   { name: 'github', g: 'git', net: 1, args: 'action: list_repos|create_repo|push_dir, repo?, dir?, private?, message?', desc: 'GitHub: list repos, create repo, push a workspace folder', run: a => githubTool(a) },
+  { name: 'phone_files', g: 'storage', args: 'action: list|find|organize|move|copy|rename|mkdir|delete, path (relative to phone storage, e.g. Download), to?, query?', desc: 'manage files on the phone storage (Download, Documents, DCIM, Pictures…); organize sorts a folder into Images/Videos/Audio/Documents/Archives/Apps/Other', run: a => phoneFiles(a) },
   { name: 'phone', g: 'phone', args: 'action: alarm|timer|calendar|dial|sms|email|maps|app|url, + fields (hour,minute,label | seconds | title,start(ms) | number,text | to,subject | query | name | url)', desc: 'control the phone (opens the right app)', run: a => phoneTool(a) }
 ];
 const enabledTools = () => TOOLS.filter(x => !x.g || S.perms[x.g] !== 'off');
@@ -320,6 +323,10 @@ async function linuxRun(cmd) {
   if (!st.installed) { await Linux.install(); }
   const r = await shell(cmd, 300);
   return `exit ${r.code}\n${(r.out || '').slice(-8000)}`;
+}
+async function phoneFiles(a) {
+  if (!N.sdPerm()) { await new Promise(r => { const f = () => { Z.handlers.perm = Z.handlers.perm.filter(x => x !== f); r() }; Z.listen('perm', f) }); if (!N.sdPerm()) return 'error: storage permission denied' }
+  return N.sdFiles(a.action || 'list', a.path || '', a.to || '', a.query || '');
 }
 function phoneTool(a) {
   const act = a.action || a.type; const args = { ...a }; delete args.action;
@@ -652,8 +659,28 @@ async function githubTool(a) {
 
 // ================= context management =================
 const estTok = s => Math.ceil((s || '').length / 3.2);
-function ctxLimit(e) { return e && e.type === 'local' ? Math.min(S.ctx, e.model.ctx) : 100000 }
+const ctxOf = m => +S.ctx ? Math.min(+S.ctx, m.ctx) : m.ctx;
+function ctxLimit(e) { return e && e.type === 'local' ? ctxOf(e.model) : 100000 }
+let memoBusy = false;
+async function updateMemo(chat, e) {
+  const n = (chat.ctx || []).length, from = Math.min(chat.memo?.upto || 0, n);
+  if (memoBusy || n - from < 6) return;
+  let eng = null;
+  if (isOnline()) eng = e && e.type === 'cloud' ? e : nextEngine({ type: 'local' }, new Set(['local']), null);
+  else if (e && e.type === 'local' && n * 600 > ctxLimit(e) * 0.4) eng = e;
+  if (!eng || eng.type !== 'cloud' && busy) return;
+  memoBusy = true;
+  try {
+    const part = chat.ctx.slice(from).map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, 2000)}`).join('\n').slice(-16000);
+    const r = await quick('Update the running summary of this conversation so it can be continued later without losing anything. Keep all facts, decisions, names, numbers, file names, code status, progress, open tasks and the user\'s preferences. Merge the new messages into the current summary. Max 300 words. Same language as the conversation. Output only the summary.', `Current summary:\n${chat.memo?.text || '(none)'}\n\nNew messages:\n${part}`, eng);
+    if (r && r.length > 20) { chat.memo = { text: r.slice(0, 5000), upto: n }; Chats.save(chat); if (chat.project) Projects.absorb(chat) }
+  } catch {} finally { memoBusy = false }
+}
 async function summarizeInto(chat, e) {
+  if (chat.memo && chat.memo.text) {
+    const rest = chat.ctx.slice(Math.min(chat.memo.upto || 0, chat.ctx.length)).map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, 1500)}`).join('\n').slice(-6000);
+    return (chat.memo.text + (rest ? '\nLatest messages:\n' + rest : '')).slice(-9000);
+  }
   const transcript = chat.ctx.map(m => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text.slice(0, 2500)}`).join('\n').slice(-24000);
   const sum = await quick('Summarize the conversation for continuing it later. Keep all facts, decisions, names, code file names, open tasks and the user\'s preferences. Max 250 words. Same language as the conversation.', transcript, e);
   return ((chat.summary ? chat.summary + '\n' : '') + sum).slice(-4000);

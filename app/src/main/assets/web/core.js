@@ -79,15 +79,16 @@ function shell(cmd, timeout = 120) { return new Promise(res => { const id = uid(
 const KV = { get: (k, d) => jparse(N.kvGet(k), d), set: (k, v) => N.kvSet(k, JSON.stringify(v)) };
 const DEFAULTS = {
   lang: null, theme: 'dark', accent: '#8b5cf6', font: 16, haptics: true, hapticStream: true, typing: 'fast',
-  engine: 'auto', localModel: null, cloud: { provider: 'zor', model: 'openai' }, gpu: true, ctx: 8192, temp: 0.7,
+  engine: 'auto', localModel: null, cloud: { provider: 'zor', model: 'openai' }, gpu: true, ctx: 0, temp: 0.7,
   name: '', instructions: '', style: 'direct', autoTitle: true, followups: true, learn: true, autoSum: true, maxSteps: 10,
   voice: { engine: 'auto', ar: 'ar-JO-TaimNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', g: 'Charon', rate: 0, autoSpeak: false },
-  perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'ask', memory: 'allow' },
+  perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'allow', storage: 'ask', memory: 'allow' },
   imgProv: 'auto', imgModel: null, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
 };
 const S = window.S = Object.assign(structuredClone(DEFAULTS), KV.get('settings', {}));
 for (const k of ['voice', 'perms', 'cloud', 'tools']) S[k] = Object.assign(structuredClone(DEFAULTS[k]), S[k] || {});
 if (!S.voice.v2) { if (S.voice.ar === 'ar-SA-HamedNeural') S.voice.ar = 'ar-JO-TaimNeural'; if (S.voice.rate === 5) S.voice.rate = 0; S.voice.v2 = 1 }
+if (!S.ctxOpen) { S.ctx = 0; S.perms.phone = 'allow'; S.ctxOpen = 1 }
 const saveS = () => KV.set('settings', S);
 const K = window.K = KV.get('keys', {});
 const saveK = () => KV.set('keys', K);
@@ -112,6 +113,15 @@ let toastT;
 function toast(s, ms = 2200) { const e = $('#toast'); e.textContent = s; e.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => e.classList.remove('on'), ms) }
 
 // ---------- chats ----------
+const Projects = {
+  all: () => KV.get('projects', []),
+  save(list) { KV.set('projects', list) },
+  get(id) { return Projects.all().find(p => p.id === id) },
+  add(name, desc) { const p = { id: uid('p'), name, desc, memos: {}, created: Date.now() }; Projects.save([p, ...Projects.all()]); return p },
+  remove(id) { Projects.save(Projects.all().filter(p => p.id !== id)) },
+  absorb(c) { const l = Projects.all(), p = l.find(x => x.id === c.project); if (!p || !c.memo) return; p.memos = p.memos || {}; p.memos[c.id] = { t: c.title || '', s: c.memo.text, u: Date.now() }; Projects.save(l) },
+  summary(id) { const p = Projects.get(id); if (!p) return ''; return Object.values(p.memos || {}).sort((a, b) => b.u - a.u).map(m => `[${m.t}] ${m.s}`).join('\n').slice(0, 6000) }
+};
 const Chats = {
   index: KV.get('chats', []),
   saveIndex() { KV.set('chats', this.index) },
@@ -120,7 +130,7 @@ const Chats = {
     c.updated = Date.now();
     N.fsWrite(`chats/${c.id}.json`, JSON.stringify(c));
     const i = this.index.findIndex(x => x.id === c.id);
-    const meta = { id: c.id, title: c.title, updated: c.updated, pinned: !!c.pinned };
+    const meta = { id: c.id, title: c.title, updated: c.updated, pinned: !!c.pinned, ...(c.project ? { project: c.project } : {}) };
     if (i >= 0) this.index[i] = meta; else this.index.unshift(meta);
     this.saveIndex();
   },

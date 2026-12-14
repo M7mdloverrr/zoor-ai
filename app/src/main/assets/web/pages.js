@@ -83,7 +83,7 @@ const Pages = window.Pages = {
       </div>
       <div class="sec">${t('chats')}</div><div class="list">
         ${R.sw('autoTitle', t('autoTitle'))}${R.sw('followups', t('followups'))}${R.sw('learn', t('learn'))}${R.sw('autoSum', t('autoSum'))}
-        ${R.sel('ctx', t('ctx'), [[4096, '4K'], [8192, '8K'], [16384, '16K'], [32768, '32K']])}
+        ${R.sel('ctx', t('ctx'), [[0, t('ctxOpen')], [4096, '4K'], [8192, '8K'], [16384, '16K'], [32768, '32K']])}
         ${R.range('temp', t('temp'), 0, 1.5, 0.05, x => (+x).toFixed(2))}
         ${R.range('maxSteps', t('maxSteps'), 2, 25, 1)}
       </div>
@@ -190,7 +190,7 @@ const Pages = window.Pages = {
 
   // ---------- permissions ----------
   permissions() {
-    const g = [['web', 'permWeb', '🔎'], ['files', 'permFiles', '📁'], ['linux', 'permLinux', '›_'], ['git', 'permGit', '🐙'], ['deploy', 'permDeploy', '🚀'], ['media', 'permMedia', '🎨'], ['phone', 'permPhone', '📱'], ['memory', 'permMemory', '🧠']];
+    const g = [['web', 'permWeb', '🔎'], ['files', 'permFiles', '📁'], ['linux', 'permLinux', '›_'], ['git', 'permGit', '🐙'], ['deploy', 'permDeploy', '🚀'], ['media', 'permMedia', '🎨'], ['phone', 'permPhone', '📱'], ['storage', 'permStorage', '🗂'], ['memory', 'permMemory', '🧠']];
     Pages.open(t('permissions'), () => `<div class="list">${g.map(([k, l, i]) => `<div class="row" style="flex-wrap:wrap"><span class="ri">${i}</span><div class="lbl">${t(l)}</div>${R.seg('perms.' + k, '', [['allow', t('permAllow')], ['ask', t('permAsk')], ['off', t('permOff')]]).replace(/^<div class="row"><div class="lbl"><\/div>/, '').replace(/<\/div>$/, '')}</div>`).join('')}</div>`, root => bindRows(root));
   },
 
@@ -290,12 +290,16 @@ const Pages = window.Pages = {
   projects() {
     Pages.open(t('projects'), () => {
       const dirs = jparse(N.fsList('workspace/sites'), []).filter(f => f.dir).sort((a, b) => b.mtime - a.mtime);
-      if (!dirs.length) return `<div class="hero" style="min-height:50vh"><div style="font-size:48px">🧱</div><p style="color:var(--tx2)">${t('empty')}</p><button class="btn acc" id="pnew">${t('sugSite')}</button></div>`;
-      return `<div class="list">${dirs.map(d => { const m = jparse(N.fsRead(`workspace/sites/${d.name}/zor.json`), {}); return `<div class="row" data-s="${esc(d.name)}" style="flex-wrap:wrap"><span class="ri">🧱</span><div class="lbl"><b>${esc(d.name)}</b><small>${esc((m.prompt || '').slice(0, 90))}</small>${m.url ? `<small style="color:var(--ok)">● ${esc(m.url)}</small>` : ''}</div>
+      const ps = Projects.all();
+      const top = `<button class="btn acc" id="padd" style="width:100%;margin-bottom:10px">＋ ${t('addProject')}</button>` + (ps.length ? `<div class="list">${ps.map(p => `<div class="row tap" data-p="${p.id}"><span class="ri">📂</span><div class="lbl"><b>${esc(p.name)}</b><small>${esc((p.desc || '').slice(0, 90))}</small></div><div class="val">${Chats.index.filter(c => c.project === p.id).length} 💬</div></div>`).join('')}</div>` : '');
+      if (!dirs.length) return top + `<div class="hero" style="min-height:30vh"><div style="font-size:48px">🧱</div><p style="color:var(--tx2)">${t('empty')}</p><button class="btn" id="pnew">${t('sugSite')}</button></div>`;
+      return top + `<div class="sec">${t('websites')}</div><div class="list">${dirs.map(d => { const m = jparse(N.fsRead(`workspace/sites/${d.name}/zor.json`), {}); return `<div class="row" data-s="${esc(d.name)}" style="flex-wrap:wrap"><span class="ri">🧱</span><div class="lbl"><b>${esc(d.name)}</b><small>${esc((m.prompt || '').slice(0, 90))}</small>${m.url ? `<small style="color:var(--ok)">● ${esc(m.url)}</small>` : ''}</div>
         <div style="display:flex;gap:6px;width:100%;margin-top:6px;flex-wrap:wrap"><button class="btn prim" data-a="pv">${t('preview')}</button><button class="btn" data-a="dep">🚀 ${t('deploy')}</button>${m.url ? `<button class="btn" data-a="open">${t('open')}</button>` : ''}<button class="btn" data-a="files">${t('files')}</button><button class="btn red" data-a="del">✕</button></div></div>` }).join('')}</div>`;
     }, root => {
       root.onclick = async ev => {
         if (ev.target.id === 'pnew') { Pages.back(); setForced('site'); $('#input').focus(); return }
+        if (ev.target.id === 'padd') { haptic(); const n = (prompt(t('projName')) || '').trim(); if (!n) return; const d = (prompt(t('projDesc')) || '').trim(); const p = Projects.add(n, d); Pages.project(p.id); return }
+        const pr = ev.target.closest('[data-p]'); if (pr) { haptic(); return Pages.project(pr.dataset.p) }
         const b = ev.target.closest('[data-a]'); if (!b) return; const s = b.closest('[data-s]').dataset.s; haptic();
         const a = b.dataset.a;
         if (a === 'pv') Pages.preview(N.fsAbs(`workspace/sites/${s}/index.html`), s);
@@ -303,6 +307,21 @@ const Pages = window.Pages = {
         if (a === 'files') Pages.files(`workspace/sites/${s}`);
         if (a === 'del') { if (confirm(t('del') + ' ' + s + '?')) { N.fsDelete(`workspace/sites/${s}`); Pages.refresh() } }
         if (a === 'dep') { b.disabled = true; b.textContent = t('deploying'); try { const r = await deployProject(s); toast(r.queued ? t('needOnline') : '✓ ' + r.url, 5000); Pages.refresh() } catch (e) { toast(e.message, 5000); b.disabled = false; b.textContent = t('deploy') } }
+      };
+    });
+  },
+  project(id) {
+    const p = Projects.get(id); if (!p) return;
+    Pages.open(p.name, () => {
+      const cs = Chats.index.filter(c => c.project === id);
+      return `${p.desc ? `<p style="color:var(--tx2);margin:0 4px 12px">${esc(p.desc)}</p>` : ''}<button class="btn acc" id="pchat" style="width:100%;margin-bottom:10px">＋ ${t('newChat')}</button>
+        <div class="list">${cs.length ? cs.map(c => `<div class="row tap" data-c="${c.id}"><span class="ri">💬</span><div class="lbl">${esc(c.title || '…')}</div></div>`).join('') : `<div class="row"><div class="lbl" style="color:var(--tx3)">${t('empty')}</div></div>`}</div>
+        <button class="btn red" id="pdel" style="margin-top:14px">✕ ${t('del')}</button>`;
+    }, root => {
+      root.onclick = ev => {
+        if (ev.target.id === 'pchat') { haptic(); for (let i = stack.length; i > 0; i--) Pages.back(); newChat(id); return }
+        if (ev.target.id === 'pdel') { if (confirm(t('del') + ' ' + p.name + '?')) { Projects.remove(id); Pages.back(); Pages.refresh && Pages.refresh() } return }
+        const r = ev.target.closest('[data-c]'); if (r) { haptic(); for (let i = stack.length; i > 0; i--) Pages.back(); openChat(r.dataset.c) }
       };
     });
   },

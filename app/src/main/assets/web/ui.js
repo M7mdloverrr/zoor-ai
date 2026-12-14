@@ -204,7 +204,7 @@ function liveView(m, el) {
 }
 
 // ================= chat lifecycle =================
-function newChat() { chat = Chats.create(); renderChat(); closeSide(); $('#input').focus() }
+function newChat(project) { chat = Chats.create(); if (project) chat.project = project; renderChat(); closeSide(); $('#input').focus() }
 function openChat(id) { const c = Chats.load(id); if (!c) return; chat = c; renderChat(); closeSide() }
 function saveChat() { if (chat && chat.messages.length) { Chats.save(chat); renderChatList() } }
 function renderChat() {
@@ -230,7 +230,7 @@ function renderHero() {
 async function continueInNewChat(old, summary) {
   saveChat();
   const c = Chats.create();
-  c.summary = summary; c.parent = old.id; c.title = (old.title || '').replace(/ \(\d+\)$/, '') + ' (' + ((old.gen || 1) + 1) + ')'; c.gen = (old.gen || 1) + 1;
+  c.summary = summary; c.parent = old.id; if (old.project) c.project = old.project; c.memo = { text: summary, upto: 0 }; c.title = (old.title || '').replace(/ \(\d+\)$/, '') + ' (' + ((old.gen || 1) + 1) + ')'; c.gen = (old.gen || 1) + 1;
   c.messages.push({ id: uid('n'), role: 'note', text: `${t('summarized')} · ${t('contFrom')} "${old.title || ''}"` });
   // carry over the pending user message display
   const lastUser = [...old.messages].reverse().find(m => m.role === 'user');
@@ -305,6 +305,7 @@ async function send(text, atts = [], opts = {}) {
   if (S.followups && e && e.type === 'cloud' && !opts.voice) m.fups = await followUps(c, e);
   const el2 = mainEl.querySelector(`[data-id="${m.id}"]`); if (el2) finishActs(m, el2);
   Chats.save(c); renderChatList();
+  updateMemo(c, e);
   haptic('done');
   if (S.voice.autoSpeak && !opts.voice) Voice.speakText(m.segs.filter(s => s.k === 'text').map(s => s.t).join('\n'));
   return m;
@@ -512,11 +513,14 @@ $('#modelChip').onclick = () => { haptic(); modelMenu() };
 $('#plusBtn').onclick = () => { haptic(); plusMenu() };
 $('#q').oninput = renderChatList;
 $('#input').addEventListener('input', autoGrow);
-$('#sendBtn').onclick = () => {
+const sendTap = () => {
   haptic();
   if (busy) { stopGen(); return }
   if ($('#input').value.trim() || attachments.length) sendFromInput(); else Voice.open();
 };
+$('#sendBtn').onclick = sendTap;
+$('#sendBtn').addEventListener('mousedown', e => e.preventDefault());
+$('#sendBtn').addEventListener('touchend', e => { e.preventDefault(); sendTap() });
 $('#micBtn').onclick = () => { haptic(); dictating ? stopDictate() : startDictate() };
 $$('[data-go]').forEach(a => a.onclick = () => { haptic(); closeSide(); const g = a.dataset.go; if (g === 'newchat') newChat(); else Pages[g]() });
 Z.back = () => {

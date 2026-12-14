@@ -271,10 +271,15 @@ class MainActivity : Activity() {
             var f = 0; if (light) { f = f or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR }
             @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = f }
         }
+        @JavascriptInterface fun sdPerm(): Boolean {
+            if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true
+            runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_PERM) }; return false
+        }
+        @JavascriptInterface fun sdFiles(action: String, path: String, to: String, query: String): String = try { SdFiles.run(action, path, to, query) } catch (t: Throwable) { "error: " + (t.message ?: t.toString()) }
         @JavascriptInterface fun phone(action: String, args: String): String = try {
             val a = JSONObject(args)
             val i: Intent? = when (action) {
-                "alarm" -> Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour")).putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute")).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Zor AI"))
+                "alarm" -> Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour")).putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute")).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Al-Deiri")).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
                 "timer" -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, a.optInt("seconds")).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Zor AI")).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 "calendar" -> Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE, a.optString("title")).putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, a.optLong("start")).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, a.optLong("end", a.optLong("start") + 3600000))
                 "dial" -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + a.optString("number")))
