@@ -31,5 +31,7 @@
     </activity>
     <service android:name=".Bg" android:exported="false" android:foregroundServiceType="dataSync"/>
     <service android:name=".Bubble" android:exported="false"/>
+    <activity android:name=".CaptureActivity" android:exported="false" android:excludeFromRecents="true"
+        android:taskAffinity="com.zor.ai.capture" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
   </application>
 </manifest>

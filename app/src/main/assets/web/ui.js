@@ -166,7 +166,7 @@ function liveView(m, el) {
     if (shown < target.length) raf = requestAnimationFrame(frame);
   };
   const v = {
-    stream(all, toolPending) { rmDots(); ensureSeg(); target = all; seg.t = all; if (Voice.on && m.segs.filter(x => x.k === 'text').length === 1) { Voice.feed(all, false); $('#vText').textContent = all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220) } if (!raf) raf = requestAnimationFrame(frame); if (toolPending) v.status(t('working')) },
+    stream(all, toolPending) { rmDots(); ensureSeg(); target = all; seg.t = all; if (Voice.on && Assist.on) Assist.ui('', all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220)); if (Assist.ask && !Voice.on) try { N.assistReply(all, false) } catch {} if (Voice.on && m.segs.filter(x => x.k === 'text').length === 1) { Voice.feed(all, false); $('#vText').textContent = all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220) } if (!raf) raf = requestAnimationFrame(frame); if (toolPending) v.status(t('working')) },
     commitText(txt, r) {
       rmDots();
       txt = (txt || '').trim();
@@ -338,6 +338,24 @@ function renderAttach() {
   updateSendBtn();
 }
 Z.listen('pick', o => { (o.files || []).forEach(f => attachments.push(f)); renderAttach() });
+const Assist = { on: false, ask: false, ui(s, x = '') { if (Assist.on) try { N.assistUi(s, x) } catch {} } };
+Z.listen('assist', async o => {
+  if (o.mode === 'voice') { Pages.closeAll(); if (!Voice.on) { newChat(); Assist.on = true; await Voice.open() } else { Assist.on = true; Assist.ui(Voice.phase) } }
+  else if (o.mode === 'tap') { if (Voice.on) $('#vMic')?.click() }
+  else if (o.mode === 'close') { Assist.on = false; if (Voice.on) Voice.close() }
+  else if (o.mode === 'bubbleOff') { S.bubble = false; saveS() }
+  else if (o.mode === 'askclose') { if (Assist.ask) stopGen(); Assist.ask = false }
+  else if (o.mode === 'ask') {
+    if (Voice.on) Voice.close();
+    if (!Assist.askChat || chat?.id !== Assist.askChat) { newChat(); Assist.askChat = chat?.id }
+    Assist.ask = true;
+    const atts = o.b64 ? [{ kind: 'image', name: 'screen.jpg', mime: 'image/jpeg', b64: o.b64, path: o.path }] : [];
+    let m = null; try { m = await send(o.text || t('asQ'), atts) } catch {}
+    const full = m ? m.segs.filter(x => x.k === 'text').map(x => x.t).join('\n').trim() : '';
+    try { N.assistReply(full || t('voiceErr'), true) } catch {}
+    Assist.ask = false;
+  }
+});
 Z.listen('share', o => { if (o.bubble) { Pages.closeAll(); if (o.bubble === 'voice') { if (!Voice.on) Voice.open() } else { newChat(); setTimeout(() => $('#input').focus(), 300) } return } if (o.text) { $('#input').value = o.text; autoGrow() } if (o.file) { attachments.push(o.file); renderAttach() } });
 const MODES = { image: ['🎨', 'sugImg'], video: ['🎬', 'sugVid'], site: ['🧱', 'site'], search: ['🔎', 'permWeb'] };
 function setForced(k) {
@@ -430,8 +448,8 @@ const Voice = {
     if (!N.micPermission()) { await new Promise(r => { const f = o => { Z.handlers.perm = Z.handlers.perm.filter(x => x !== f); r(o.granted) }; Z.listen('perm', f) }); if (!N.micPermission()) return toast('🎙 ✕') }
     Voice.on = true; $('#voiceUI').classList.remove('hidden'); $('#vModel').textContent = engineLabel(pickEngine()); N.keepScreen(true); Voice.listen();
   },
-  close() { Voice.on = false; N.sttStop(); N.ttsStop(); stopGen(); $('#voiceUI').classList.add('hidden'); N.keepScreen(false); Voice.set('idle') },
-  set(p) { Voice.phase = p; const u = $('#voiceUI'); u.classList.toggle('speaking', p === 'speaking'); u.classList.toggle('thinking', p === 'thinking'); $('#vState').textContent = { listening: t('listening'), thinking: t('thinking'), speaking: t('speaking'), idle: t('tapToTalk') }[p] || '' },
+  close() { if (Assist.on) { Assist.on = false; try { N.assistUi('closed', '') } catch {} } Voice.on = false; N.sttStop(); N.ttsStop(); stopGen(); $('#voiceUI').classList.add('hidden'); N.keepScreen(false); Voice.set('idle') },
+  set(p) { Voice.phase = p; Assist.ui(p); const u = $('#voiceUI'); u.classList.toggle('speaking', p === 'speaking'); u.classList.toggle('thinking', p === 'thinking'); $('#vState').textContent = { listening: t('listening'), thinking: t('thinking'), speaking: t('speaking'), idle: t('tapToTalk') }[p] || '' },
   acc: '', cur: '', tm: 0,
   listen() { if (!Voice.on) return; N.ttsStop(); clearTimeout(Voice.tm); Voice.acc = Voice.cur = ''; Voice.set('listening'); $('#vText').textContent = ''; Voice.mic() },
   mic() { N.sttStart(sttLang(), !isOnline()) },
@@ -444,7 +462,7 @@ const Voice = {
   },
   async heard(text) {
     if (!text.trim()) return Voice.listen();
-    Voice.set('thinking'); $('#vText').textContent = text;
+    Voice.set('thinking'); $('#vText').textContent = text; Assist.ui('', text);
     Voice.buf = ''; Voice.spoken = 0; Voice.pendingSpeech = 0;
     let m = null;
     try { m = await send(text, [], { voice: true }) } catch {}
@@ -473,9 +491,9 @@ function splitSentences(text, keepTail = false, minFirst = 40) {
   return out.map(s => ({ s: s.trim(), raw: s.length }));
 }
 Z.listen('stt', o => {
-  if (o.type === 'partial') { if (Voice.on) { if (Voice.phase !== 'listening') return; clearTimeout(Voice.tm); Voice.cur = o.text; $('#vText').textContent = Voice.said() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
+  if (o.type === 'partial') { if (Voice.on) { if (Voice.phase !== 'listening') return; clearTimeout(Voice.tm); Voice.cur = o.text; $('#vText').textContent = Voice.said(); Assist.ui('', Voice.said()) } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
   else if (o.type === 'begin') { if (Voice.on) clearTimeout(Voice.tm) }
-  else if (o.type === 'final') { if (Voice.on) { if (Voice.phase !== 'listening') return; Voice.acc = (Voice.acc + ' ' + o.text).trim(); Voice.cur = ''; $('#vText').textContent = Voice.said(); Voice.arm(); Voice.mic() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
+  else if (o.type === 'final') { if (Voice.on) { if (Voice.phase !== 'listening') return; Voice.acc = (Voice.acc + ' ' + o.text).trim(); Voice.cur = ''; $('#vText').textContent = Voice.said(); Assist.ui('', Voice.said()); Voice.arm(); Voice.mic() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
   else if (o.type === 'rms' && Voice.on) $('#orb').style.transform = `scale(${1 + Math.max(0, Math.min(10, o.v)) / 40})`;
   else if (o.type === 'error') { if (Voice.on) { if (Voice.phase !== 'listening') return; if (Voice.cur) { Voice.acc = Voice.said(); Voice.cur = '' } if (Voice.acc) Voice.arm(); setTimeout(() => Voice.on && Voice.phase === 'listening' && Voice.mic(), 250) } else stopDictate() }
 });
@@ -539,7 +557,7 @@ Z.back = () => {
 let wasOnline = isOnline();
 setInterval(() => { const o = isOnline(); if (o !== wasOnline) { wasOnline = o; refreshChip(); toast(o ? t('online') : t('offline')); if (o) flushPendingDeploys() } }, 4000);
 
-const syncBubble = ask => { try { if (N.bubble && N.bubble(!!S.bubble, !!ask) === 'perm' && ask) toast(t('bubblePerm')) } catch {} };
+const syncBubble = ask => { try { N.assistLabels(JSON.stringify({ hint: t('asHint'), ph: t('asPh') })) } catch {} try { const r = N.bubble && N.bubble(!!S.bubble, !!ask); if (r === 'perm' && ask) toast(t('bubblePerm')); if (r === 'x' && S.bubble) { S.bubble = false; saveS() } } catch {} };
 syncBubble(false);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshChip(); syncBubble(false) } });
 

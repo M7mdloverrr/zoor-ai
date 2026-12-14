@@ -48,6 +48,8 @@ class MainActivity : Activity() {
     lateinit var updater: Updater
     private var pendingShare: JSONObject? = null
     private var ready = false
+    val isReady get() = ready
+    companion object { @Volatile var inst: MainActivity? = null }
 
     fun emit(ev: String, o: JSONObject) {
         val js = "window.Z&&Z.on(${JSONObject.quote(ev)},$o)"
@@ -57,6 +59,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        inst = this
         window.statusBarColor = Color.parseColor("#0d0d0f")
         window.navigationBarColor = Color.parseColor("#0d0d0f")
         val ev: (String, JSONObject) -> Unit = { e, o -> emit(e, o) }
@@ -108,7 +111,7 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); Bg.visible = true; Bubble.hidden(true) }
     override fun onPause() { Bg.visible = false; Bubble.hidden(false); super.onPause() }
 
-    override fun onDestroy() { llm.unloadNow(); voice.release(); linux.termKill(); super.onDestroy() }
+    override fun onDestroy() { if (inst === this) inst = null; llm.unloadNow(); voice.release(); linux.termKill(); super.onDestroy() }
 
     fun openUrl(u: String) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {} }
 
@@ -273,13 +276,18 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION") run { window.decorView.systemUiVisibility = f }
         }
         @JavascriptInterface fun bubble(on: Boolean, ask: Boolean): String {
+            val pr = getSharedPreferences("zor", MODE_PRIVATE)
             if (!on) { Bubble.stop(this@MainActivity); return "off" }
+            if (ask) pr.edit().remove("bubbleX").apply() else if (pr.getBoolean("bubbleX", false)) return "x"
             if (!android.provider.Settings.canDrawOverlays(this@MainActivity)) {
                 if (ask) runOnUiThread { try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) } catch (_: Throwable) {} }
                 return "perm"
             }
             Bubble.start(this@MainActivity); Bubble.hidden(Bg.visible); return "ok"
         }
+        @JavascriptInterface fun assistUi(state: String, text: String) = Assist.ui(state, text)
+        @JavascriptInterface fun assistReply(text: String, done: Boolean) = Assist.reply(text, done)
+        @JavascriptInterface fun assistLabels(j: String) { try { Assist.labels = JSONObject(j) } catch (_: Throwable) {} }
         @JavascriptInterface fun sdPerm(): Boolean {
             if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true
             runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_PERM) }; return false
