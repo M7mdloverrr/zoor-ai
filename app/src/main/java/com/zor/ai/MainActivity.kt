@@ -285,11 +285,30 @@ class MainActivity : Activity() {
             runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_PERM) }; return false
         }
         @JavascriptInterface fun sdFiles(action: String, path: String, to: String, query: String): String = try { SdFiles.run(action, path, to, query) } catch (t: Throwable) { "error: " + (t.message ?: t.toString()) }
-        @JavascriptInterface fun phone(action: String, args: String): String = try {
+        private fun alarmDays(v: Any?): List<Int> {
+            if (v == null) return emptyList()
+            val names = listOf("sun" to 1, "mon" to 2, "tue" to 3, "wed" to 4, "thu" to 5, "fri" to 6, "sat" to 7, "أحد" to 1, "اثن" to 2, "ثلاث" to 3, "أربع" to 4, "اربع" to 4, "خميس" to 5, "جمع" to 6, "سبت" to 7, "so" to 1, "mo" to 2, "di" to 3, "mi" to 4, "do" to 5, "fr" to 6, "sa" to 7)
+            val s = v.toString().lowercase()
+            if (Regex("daily|every ?day|all|يومي|يوميا|كل يوم|täglich").containsMatchIn(s)) return (1..7).toList()
+            if (Regex("weekday|work|werktag|أيام العمل").containsMatchIn(s)) return (2..6).toList()
+            val out = LinkedHashSet<Int>()
+            Regex("[\\p{L}]+|\\d").findAll(s).forEach { t -> val w = t.value; w.toIntOrNull()?.let { if (it in 1..7) out.add(it) } ?: names.firstOrNull { w.startsWith(it.first) }?.let { out.add(it.second) } }
+            return out.toList()
+        }
+        @JavascriptInterface fun phone(action: String, args: String): String { return try {
             val a = JSONObject(args)
+            var done = "done: opened"
             val i: Intent? = when (action) {
-                "alarm" -> Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, a.optInt("hour")).putExtra(AlarmClock.EXTRA_MINUTES, a.optInt("minute")).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Al-Deiri")).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-                "timer" -> Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, a.optInt("seconds")).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Zor AI")).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                "alarm" -> {
+                    var h = a.optInt("hour", -1); var m = a.optInt("minute", 0)
+                    Regex("(\\d{1,2})[:.](\\d{2})").find(a.optString("time"))?.let { if (h < 0) { h = it.groupValues[1].toInt(); m = it.groupValues[2].toInt() } }
+                    if (h !in 0..23) return "error: give hour (0-23) and minute"
+                    val days = alarmDays(a.opt("days") ?: a.opt("repeat"))
+                    done = "done: alarm set for %02d:%02d".format(h, m) + if (days.isNotEmpty()) " (repeats ${days.size} days/week)" else ""
+                    Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, m).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Al-Deiri")).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                        .apply { if (days.isNotEmpty()) putExtra(AlarmClock.EXTRA_DAYS, ArrayList(days)) }
+                }
+                "timer" -> Intent(AlarmClock.ACTION_SET_TIMER).also { done = "done: timer started" }.putExtra(AlarmClock.EXTRA_LENGTH, a.optInt("seconds")).putExtra(AlarmClock.EXTRA_MESSAGE, a.optString("label", "Zor AI")).putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 "calendar" -> Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE, a.optString("title")).putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, a.optLong("start")).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, a.optLong("end", a.optLong("start") + 3600000))
                 "dial" -> Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + a.optString("number")))
                 "sms" -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + a.optString("number"))).putExtra("sms_body", a.optString("text"))
@@ -307,8 +326,14 @@ class MainActivity : Activity() {
                 }
                 else -> null
             }
-            if (i == null) "not found" else { i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); runOnUiThread { try { startActivity(i) } catch (_: Throwable) {} }; "ok" }
-        } catch (t: Throwable) { "error: ${t.message}" }
+            if (i == null) "not found" else {
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                var err: String? = null; val l = java.util.concurrent.CountDownLatch(1)
+                runOnUiThread { try { startActivity(i) } catch (t: Throwable) { err = t.message ?: t.toString() }; l.countDown() }
+                l.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                err?.let { "error: $it" } ?: done
+            }
+        } catch (t: Throwable) { "error: ${t.message}" } }
         @JavascriptInterface fun exit() = runOnUiThread { finishAndRemoveTask() }
     }
 }

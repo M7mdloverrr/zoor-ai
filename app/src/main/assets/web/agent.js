@@ -190,6 +190,7 @@ Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry wi
   if (typeof Voice !== 'undefined' && Voice.on) {
     s += `\nVOICE CONVERSATION: your reply is spoken aloud. Use short natural spoken sentences like a friendly person. No Markdown, lists, tables, emoji, links or code. Talk like a real human friend, not a machine. Reply in exactly the same dialect the user speaks (Syrian, Jordanian, Gulf, Egyptian, Iraqi, MSA…), using that dialect's everyday words. Never add Arabic diacritics (tashkeel/harakat). Keep it short: 1-3 sentences unless the user asks for detail.`;
   }
+  s += `\nYou can act on this phone with your tools: set alarms (also daily/repeating) and timers directly, add calendar events, write emails and SMS, manage phone files and the user's notes. Use them; never say you cannot.`;
   s += `\nYou were made by the developer محمد المحمد (Mouhamad Almuhamad). If asked who made, built or developed you or this app, say so.`;
   if (chat && chat.project) { const pj = Projects.get(chat.project); if (pj) { s += `\nThis chat belongs to the project "${pj.name}"${pj.desc ? ': ' + pj.desc : ''}.`; const ps = Projects.summary(pj.id); if (ps) s += `\nProject notes from earlier chats:\n${ps}`; } }
   if (S.name) s += `\nUser's name: ${S.name}.`;
@@ -228,7 +229,7 @@ const TOOLS = [
   { name: 'github', g: 'git', net: 1, args: 'action: list_repos|create_repo|push_dir, repo?, dir?, private?, message?', desc: 'GitHub: list repos, create repo, push a workspace folder', run: a => githubTool(a) },
   { name: 'notes', g: 'notes', args: 'action: add|list|search|edit|delete|samsung, text?, title?, query?, id?', desc: "the user's notes: add a note, list/search to read them, edit/delete by id, samsung = also save the note to Samsung Notes", run: a => notesTool(a) },
   { name: 'phone_files', g: 'storage', args: 'action: list|find|organize|move|copy|rename|mkdir|delete, path (relative to phone storage, e.g. Download), to?, query?', desc: 'manage files on the phone storage (Download, Documents, DCIM, Pictures…); organize sorts a folder into Images/Videos/Audio/Documents/Archives/Apps/Other', run: a => phoneFiles(a) },
-  { name: 'phone', g: 'phone', args: 'action: alarm|timer|calendar|dial|sms|email|maps|app|url, + fields (hour,minute,label | seconds | title,start(ms) | number,text | to,subject | query | name | url)', desc: 'control the phone (opens the right app)', run: a => phoneTool(a) }
+  { name: 'phone', g: 'phone', args: 'action: alarm|timer|calendar|dial|sms|email|maps|app|url, + fields (alarm: hour 0-23, minute, label, days "daily"|"weekdays"|"mon,wed" | timer: seconds | calendar: title,start(ms) | number,text | to,subject,text | query | name | url)', desc: 'act on the phone. Alarms and timers are set directly; a result starting with "done" means it worked, so tell the user it is done', run: a => phoneTool(a) }
 ];
 const enabledTools = () => TOOLS.filter(x => !x.g || S.perms[x.g] !== 'off');
 const wsPath = p => 'workspace/' + String(p || '').replace(/^\/?(root\/)?workspace\/?/, '').replace(/\.\.+/g, '').replace(/^\/+/, '');
