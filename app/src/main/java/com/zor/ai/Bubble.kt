@@ -26,6 +26,7 @@ class Bubble : Service() {
         @Volatile private var inst: Bubble? = null
         fun start(ctx: Context) = try { ctx.startForegroundService(Intent(ctx, Bubble::class.java)); true } catch (_: Throwable) { false }
         fun stop(ctx: Context) { try { ctx.stopService(Intent(ctx, Bubble::class.java)) } catch (_: Throwable) {} }
+        fun refresh() { inst?.let { b -> b.main.post { (b.view as? ImageView)?.let { b.icon(it) } } } }
         fun hidden(h: Boolean) { inst?.let { b -> b.main.post { b.view?.visibility = if (h) View.GONE else View.VISIBLE } } }
     }
 
@@ -82,12 +83,18 @@ class Bubble : Service() {
         xHide(); stopSelf()
     }
 
+    private fun icon(iv: ImageView) {
+        val id = getSharedPreferences("zor", MODE_PRIVATE).getString("avatar", "bridge") ?: "bridge"
+        val b = if (id == "classic") null else Toon.icon(this, id)
+        if (b != null) iv.setImageBitmap(b) else iv.setImageResource(R.mipmap.ic_launcher)
+    }
+
     private fun show() {
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         val dm = resources.displayMetrics; val d = dm.density
         val size = (56 * d).toInt()
         val iv = ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
+            icon(this)
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF0D0D0F.toInt()) }
             outlineProvider = ViewOutlineProvider.BACKGROUND; clipToOutline = true; elevation = 8 * d; alpha = 0.92f

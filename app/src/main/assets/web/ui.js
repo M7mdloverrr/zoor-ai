@@ -558,7 +558,7 @@ Z.back = () => {
 let wasOnline = isOnline();
 setInterval(() => { const o = isOnline(); if (o !== wasOnline) { wasOnline = o; refreshChip(); toast(o ? t('online') : t('offline')); if (o) flushPendingDeploys() } }, 4000);
 
-const syncBubble = ask => { try { N.assistLabels(JSON.stringify({ hint: t('asHint'), ph: t('asPh'), pick: t('asPick') })) } catch {} try { const r = N.bubble && N.bubble(!!S.bubble, !!ask); if (r === 'perm' && ask) toast(t('bubblePerm')); if (r === 'x' && S.bubble) { S.bubble = false; saveS() } } catch {} };
+const syncBubble = ask => { try { N.assistLabels(JSON.stringify({ hint: t('asHint'), ph: t('asPh'), pick: t('asPick'), avatar: S.avatar || 'bridge', avSize: +S.avSize || 1 })) } catch {} try { const r = N.bubble && N.bubble(!!S.bubble, !!ask); if (r === 'perm' && ask) toast(t('bubblePerm')); if (r === 'x' && S.bubble) { S.bubble = false; saveS() } } catch {} };
 syncBubble(false);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshChip(); syncBubble(false) } });
 

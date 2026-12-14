@@ -289,9 +289,10 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun assistUi(state: String, text: String) = Assist.ui(state, text)
         @JavascriptInterface fun assistReply(text: String, done: Boolean) = Assist.reply(text, done)
+        @JavascriptInterface fun avatars(): String = Toon.ids(this@MainActivity).joinToString(",")
         @JavascriptInterface fun assistActive(): Boolean = ZorVIS.active(this@MainActivity)
         @JavascriptInterface fun assistSettings() { runOnUiThread { Assist.pickAssistant(this@MainActivity) } }
-        @JavascriptInterface fun assistLabels(j: String) { try { Assist.labels = JSONObject(j) } catch (_: Throwable) {} }
+        @JavascriptInterface fun assistLabels(j: String) { try { val o = JSONObject(j); val old = Assist.labels.optString("avatar"); Assist.labels = o; getSharedPreferences("zor", MODE_PRIVATE).edit().putString("avatar", o.optString("avatar", "bridge")).apply(); if (old != o.optString("avatar")) Bubble.refresh() } catch (_: Throwable) {} }
         @JavascriptInterface fun sdPerm(): Boolean {
             if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true
             runOnUiThread { requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE), REQ_PERM) }; return false

@@ -66,7 +66,11 @@ object Assist {
             setPadding(dpi(14), dpi(10), dpi(14), dpi(10)); visibility = View.GONE
             background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(0xE6202026.toInt()) }
         }
-        val av = AvatarView(ctx)
+        val id = labels.optString("avatar", "bridge")
+        val toon = if (id == "classic") null else Toon.load(ctx, id)
+        val av = if (toon != null) ToonView(ctx, toon) else AvatarView(ctx)
+        val k = labels.optDouble("avSize", 1.0).toFloat().coerceIn(0.6f, 1.6f)
+        val aw = dpi(((if (toon != null && toon.w > toon.h * 1.3f) 210 else 150) * k).toInt()); val ah = dpi((150 * k).toInt())
         av.setOnClickListener { it.performHapticFeedback(1); emit(JSONObject().put("mode", "tap")) }
         val x = TextView(ctx).apply {
             text = "✕"; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
@@ -74,7 +78,7 @@ object Assist {
             setOnClickListener { emit(JSONObject().put("mode", "close")); hideAvatar() }
         }
         col.addView(cap, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(8) })
-        col.addView(av, LinearLayout.LayoutParams(dpi(150), dpi(150)))
+        col.addView(av, LinearLayout.LayoutParams(aw, ah))
         col.addView(x, LinearLayout.LayoutParams(dpi(34), dpi(34)).apply { topMargin = dpi(4) })
         val lp = overlayLp(-2, -2, false).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dpi(70) }
         try { wm.addView(col, lp) } catch (_: Throwable) { return }
@@ -222,7 +226,7 @@ object Assist {
     }
 
     // ================= views =================
-    class AvatarView(c: Context) : View(c) {
+    open class AvatarView(c: Context) : View(c) {
         var state = "idle"
         private val d = resources.displayMetrics.density
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)

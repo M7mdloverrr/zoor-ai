@@ -83,7 +83,7 @@ const DEFAULTS = {
   name: '', instructions: '', style: 'direct', autoTitle: true, followups: true, learn: true, autoSum: true, maxSteps: 10,
   voice: { engine: 'auto', ar: 'ar-JO-TaimNeural', en: 'en-US-AndrewMultilingualNeural', de: 'de-DE-ChristophNeural', g: 'Charon', rate: 0, autoSpeak: false },
   perms: { web: 'allow', files: 'allow', linux: 'allow', git: 'ask', deploy: 'allow', media: 'allow', phone: 'allow', storage: 'ask', memory: 'allow', notes: 'allow' },
-  imgProv: 'auto', imgModel: null, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
+  imgProv: 'auto', imgModel: null, avatar: 'bridge', avSize: 1, autoUpd: true, onboarded: false, tools: { web: true, image: true, site: true, linux: true }
 };
 const S = window.S = Object.assign(structuredClone(DEFAULTS), KV.get('settings', {}));
 for (const k of ['voice', 'perms', 'cloud', 'tools']) S[k] = Object.assign(structuredClone(DEFAULTS[k]), S[k] || {});
