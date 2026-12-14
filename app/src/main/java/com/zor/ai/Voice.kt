@@ -38,10 +38,19 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     private val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
     // ---------- speech to text ----------
+    private fun recognizer(): android.content.ComponentName? = try {
+        val def = android.provider.Settings.Secure.getString(ctx.contentResolver, "voice_recognition_service")?.let { android.content.ComponentName.unflattenFromString(it) }
+        if (def != null && def.packageName != ctx.packageName) null else {
+            val l = ctx.packageManager.queryIntentServices(android.content.Intent(android.speech.RecognitionService.SERVICE_INTERFACE), 0).map { it.serviceInfo }.filter { it.packageName != ctx.packageName }
+            val pref = listOf("com.google.android.tts", "com.google.android.as", "com.google.android.googlequicksearchbox", "com.samsung.android.bixby.agent")
+            (l.sortedBy { s -> pref.indexOf(s.packageName).let { if (it < 0) 99 else it } }.firstOrNull())?.let { android.content.ComponentName(it.packageName, it.name) }
+        }
+    } catch (_: Throwable) { null }
+
     fun sttStart(lang: String, offline: Boolean) {
         sttStop()
         val r = if (offline && Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx))
-            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else SpeechRecognizer.createSpeechRecognizer(ctx)
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(ctx) else recognizer()?.let { SpeechRecognizer.createSpeechRecognizer(ctx, it) } ?: SpeechRecognizer.createSpeechRecognizer(ctx)
         sr = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(p: Bundle?) { emit("stt", obj("type", "ready")) }

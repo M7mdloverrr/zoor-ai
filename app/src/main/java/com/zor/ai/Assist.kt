@@ -13,6 +13,7 @@ import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -95,8 +96,6 @@ object Assist {
     }
 
     // ================= circle to search =================
-    private var proj: MediaProjection? = null
-    private val stopProj = Runnable { try { proj?.stop() } catch (_: Throwable) {}; proj = null }
     private var selWin: View? = null
     private var sel: SelectView? = null
     private var reply: TextView? = null
@@ -107,43 +106,16 @@ object Assist {
 
     fun select(c: Context) {
         init(c)
-        if (!ready()) { openApp(c, "chat"); return }
         Bubble.hidden(true)
-        if (proj != null) capture() else c.startActivity(Intent(c, CaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        if (ZorVIS.active(c) && ZorVIS.inst != null) main.postDelayed({ if (!ZorVIS.capture(ctx)) showSelect(null) }, 120)
+        else showSelect(null)
     }
 
-    fun onConsent(code: Int, data: Intent?) {
-        if (code != Activity.RESULT_OK || data == null) { showSelect(null); return }
-        try {
-            val p = ctx.getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data)
-            p.registerCallback(object : MediaProjection.Callback() { override fun onStop() { if (proj === p) proj = null } }, main)
-            proj = p
-        } catch (_: Throwable) { showSelect(null); return }
-        main.postDelayed({ capture() }, 450)
-    }
+    fun showScreen(c: Context, b: Bitmap?) { init(c); Bubble.hidden(true); showSelect(b) }
 
-    private fun capture() {
-        val p = proj ?: run { showSelect(null); return }
-        main.removeCallbacks(stopProj); main.postDelayed(stopProj, 5 * 60_000L)
-        val m = DisplayMetrics(); @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(m)
-        val w = m.widthPixels; val h = m.heightPixels
-        val ir = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
-        var vd: VirtualDisplay? = null
-        var got = false
-        val finish = { b: Bitmap? -> if (!got) { got = true; try { vd?.release() } catch (_: Throwable) {}; main.postDelayed({ try { ir.close() } catch (_: Throwable) {} }, 300); showSelect(b) } }
-        ir.setOnImageAvailableListener({ r ->
-            val img = try { r.acquireLatestImage() } catch (_: Throwable) { null } ?: return@setOnImageAvailableListener
-            if (got) { img.close(); return@setOnImageAvailableListener }
-            val b = try {
-                val pl = img.planes[0]; val ps = pl.pixelStride; val rs = pl.rowStride
-                val full = Bitmap.createBitmap(rs / ps, h, Bitmap.Config.ARGB_8888); full.copyPixelsFromBuffer(pl.buffer)
-                Bitmap.createBitmap(full, 0, 0, w, h)
-            } catch (_: Throwable) { null }
-            img.close(); finish(b)
-        }, main)
-        vd = try { p.createVirtualDisplay("aldeiri", w, h, m.densityDpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, ir.surface, null, main) }
-        catch (_: Throwable) { proj = null; try { ir.close() } catch (_: Throwable) {}; ctx.startActivity(Intent(ctx, CaptureActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return }
-        main.postDelayed({ finish(null) }, 2500)
+    fun pickAssistant(c: Context) {
+        for (a in listOf("android.settings.MANAGE_DEFAULT_APPS_SETTINGS", android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS, android.provider.Settings.ACTION_SETTINGS))
+            try { c.startActivity(Intent(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return } catch (_: Throwable) {}
     }
 
     private class KeyFrame(c: Context, val onBack: () -> Unit) : FrameLayout(c) {
@@ -159,15 +131,15 @@ object Assist {
     private fun showSelect(b: Bitmap?) {
         closeSelect(false)
         shot = b
+        val full = b != null
         val root = KeyFrame(ctx) { closeSelect(true) }
-        val sv = SelectView(ctx, b, L("hint", "Circle anything to search"))
-        root.addView(sv, FrameLayout.LayoutParams(-1, -1))
+        val sv = if (full) SelectView(ctx, b, L("hint", "Circle anything to search")).also { root.addView(it, FrameLayout.LayoutParams(-1, -1)) } else null
         val x = TextView(ctx).apply {
             text = "✕"; setTextColor(Color.WHITE); textSize = 18f; gravity = Gravity.CENTER
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xCC202026.toInt()) }
             setOnClickListener { closeSelect(true) }
         }
-        root.addView(x, FrameLayout.LayoutParams(dpi(42), dpi(42), Gravity.TOP or Gravity.END).apply { topMargin = dpi(44); rightMargin = dpi(16) })
+        if (full) root.addView(x, FrameLayout.LayoutParams(dpi(42), dpi(42), Gravity.TOP or Gravity.END).apply { topMargin = dpi(44); rightMargin = dpi(16) })
         val panel = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dpi(14), dpi(10), dpi(10), dpi(10))
             background = GradientDrawable().apply { cornerRadius = dp(26f); setColor(0xF2202026.toInt()) }; elevation = dp(10f)
@@ -189,13 +161,26 @@ object Assist {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE) }
             setOnClickListener { it.performHapticFeedback(1); ask() }
         }
+        if (!full) {
+            row.addView(x.apply { textSize = 15f }, LinearLayout.LayoutParams(dpi(34), dpi(34)).apply { rightMargin = dpi(6) })
+            if (!ZorVIS.active(ctx)) panel.addView(TextView(ctx).apply {
+                text = "📷  " + L("pick", "Set Al-Deiri as digital assistant to analyze the screen"); setTextColor(0xFF9AB8FF.toInt()); textSize = 13f
+                setPadding(dpi(4), dpi(2), dpi(4), dpi(8)); setOnClickListener { closeSelect(true); pickAssistant(ctx) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         row.addView(et, LinearLayout.LayoutParams(0, -2, 1f))
         row.addView(open, LinearLayout.LayoutParams(dpi(40), dpi(40)))
         row.addView(send, LinearLayout.LayoutParams(dpi(42), dpi(42)).apply { leftMargin = dpi(6) })
         panel.addView(row, LinearLayout.LayoutParams(-1, -2))
         root.addView(panel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dpi(12), 0, dpi(12), dpi(24)) })
-        val lp = overlayLp(-1, -1, true).apply { softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE; @Suppress("DEPRECATION") flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR }
+        if (!full) { root.setBackgroundColor(0x55000000); root.setOnClickListener { closeSelect(true) }; panel.isClickable = true }
+        if (Build.VERSION.SDK_INT >= 30) root.setOnApplyWindowInsetsListener { _, ins ->
+            val bot = ins.getInsets(android.view.WindowInsets.Type.ime() or android.view.WindowInsets.Type.navigationBars()).bottom
+            (panel.layoutParams as FrameLayout.LayoutParams).bottomMargin = dpi(16) + bot; panel.requestLayout(); ins
+        }
+        val lp = overlayLp(-1, -1, true).apply { softInputMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE; @Suppress("DEPRECATION") flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR }
         try { wm.addView(root, lp) } catch (_: Throwable) { restoreBubble(); return }
+        if (!full) main.postDelayed({ et.requestFocus(); (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(et, 0) }, 250)
         selWin = root; sel = sv; reply = rt; replyBox = rb; input = et; openBtn = open
         root.alpha = 0f; root.animate().alpha(1f).setDuration(180).start()
     }
@@ -219,7 +204,8 @@ object Assist {
         et.setText("")
         (ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(et.windowToken, 0)
         replyBox?.visibility = View.VISIBLE; reply?.text = "…"
-        if (!emit(JSONObject().put("mode", "ask").put("text", q).put("b64", b64).put("path", path))) reply?.text = "✕"
+        val o = JSONObject().put("mode", "ask").put("text", q).put("b64", b64).put("path", path)
+        if (!emit(o)) { closeSelect(true); ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("assist", o.put("b64", "").put("reread", path).toString())) }
     }
 
     fun reply(text: String, done: Boolean) = main.post {
@@ -352,16 +338,3 @@ object Assist {
     }
 }
 
-class CaptureActivity : Activity() {
-    override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
-        try { startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), 7) }
-        catch (_: Throwable) { Assist.onConsent(RESULT_CANCELED, null); finish() }
-    }
-    @Deprecated("")
-    override fun onActivityResult(r: Int, code: Int, d: Intent?) {
-        super.onActivityResult(r, code, d)
-        finish(); @Suppress("DEPRECATION") overridePendingTransition(0, 0)
-        Assist.onConsent(code, d)
-    }
-}

@@ -47,6 +47,7 @@ class MainActivity : Activity() {
     lateinit var media: Media
     lateinit var updater: Updater
     private var pendingShare: JSONObject? = null
+    private var pendingAssist: JSONObject? = null
     private var ready = false
     val isReady get() = ready
     companion object { @Volatile var inst: MainActivity? = null }
@@ -96,6 +97,7 @@ class MainActivity : Activity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handleShare(i) }
 
     private fun handleShare(i: Intent?) {
+        i?.getStringExtra("assist")?.let { a -> i.removeExtra("assist"); val o = JSONObject(a); if (ready) emit("assist", o) else pendingAssist = o; return }
         i?.getStringExtra("bubble")?.let { m -> i.removeExtra("bubble"); val o = JSONObject().put("bubble", m); if (ready) emit("share", o) else pendingShare = o; return }
         if (i?.action != Intent.ACTION_SEND) return
         val o = JSONObject()
@@ -175,7 +177,7 @@ class MainActivity : Activity() {
     }
 
     inner class Bridge {
-        @JavascriptInterface fun ready() { ready = true; pendingShare?.let { emit("share", it); pendingShare = null } }
+        @JavascriptInterface fun ready() { ready = true; pendingShare?.let { emit("share", it); pendingShare = null }; pendingAssist?.let { emit("assist", it); pendingAssist = null } }
         @JavascriptInterface fun info(): String {
             val am = getSystemService(ActivityManager::class.java); val mi = ActivityManager.MemoryInfo(); am.getMemoryInfo(mi)
             val pm = getSystemService(PowerManager::class.java)
@@ -287,6 +289,8 @@ class MainActivity : Activity() {
         }
         @JavascriptInterface fun assistUi(state: String, text: String) = Assist.ui(state, text)
         @JavascriptInterface fun assistReply(text: String, done: Boolean) = Assist.reply(text, done)
+        @JavascriptInterface fun assistActive(): Boolean = ZorVIS.active(this@MainActivity)
+        @JavascriptInterface fun assistSettings() { runOnUiThread { Assist.pickAssistant(this@MainActivity) } }
         @JavascriptInterface fun assistLabels(j: String) { try { Assist.labels = JSONObject(j) } catch (_: Throwable) {} }
         @JavascriptInterface fun sdPerm(): Boolean {
             if (checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true

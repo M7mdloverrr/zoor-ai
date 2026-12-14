@@ -31,7 +31,13 @@
     </activity>
     <service android:name=".Bg" android:exported="false" android:foregroundServiceType="dataSync"/>
     <service android:name=".Bubble" android:exported="false"/>
-    <activity android:name=".CaptureActivity" android:exported="false" android:excludeFromRecents="true"
-        android:taskAffinity="com.zor.ai.capture" android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+    <service android:name=".ZorVIS" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION">
+      <meta-data android:name="android.voice_interaction" android:resource="@xml/interaction_service"/>
+      <intent-filter><action android:name="android.service.voice.VoiceInteractionService"/></intent-filter>
+    </service>
+    <service android:name=".ZorSessionService" android:exported="true" android:permission="android.permission.BIND_VOICE_INTERACTION"/>
+    <service android:name=".ZorRecognition" android:exported="true">
+      <intent-filter><action android:name="android.speech.RecognitionService"/><category android:name="android.intent.category.DEFAULT"/></intent-filter>
+    </service>
   </application>
 </manifest>
