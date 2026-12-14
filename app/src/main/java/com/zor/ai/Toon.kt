@@ -53,6 +53,7 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
     private val mx = Matrix()
     private val q = ArrayDeque<Pair<String, Long>>()
     private var cur = "base"; private var shown = ""
+    private var st = "idle"
     private var nextAt = 0L; private var lastState = ""
     private var blinkAt = 0L; private var actAt = 0L; private var talkType = 0; private var typeUntil = 0L
     private var mouth = "base"
@@ -61,6 +62,7 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
 
     init {
         val now = System.currentTimeMillis()
+        st = if (Voice.playing) "speaking" else if (state == "speaking") "pause" else state
         blinkAt = now + 2500; actAt = now + 9000
         if (toon.has("wave")) {
             go("wave", step * 2, 260)
@@ -79,26 +81,32 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
 
     private val talkKeys = listOf(listOf("closed", "open"), listOf("open", "wide"), listOf("closed", "wide", "oh", "ee"))
     private fun plan(now: Long) {
-        when (state) {
+        when (st) {
             "speaking" -> {
-                if (now > typeUntil) { talkType = (0..2).random(); typeUntil = now + rnd(1200, 2600) }
-                val ks = talkKeys[talkType].filter { toon.has(it) }.ifEmpty { listOf("base") }
+                val all = listOf("closed", "open", "wide", "oh", "ee").filter { toon.has(it) }
+                val ks = if (now - Voice.levelAt < 250) {
+                    val lv = Voice.level
+                    (when { lv < 0.15f -> listOf("closed"); lv < 0.5f -> listOf("open", "oh", "ee", "base"); else -> listOf("wide", "open", "oh") }).filter { toon.has(it) }.ifEmpty { all }
+                } else {
+                    if (now > typeUntil) { talkType = (0..2).random(); typeUntil = now + rnd(1200, 2600) }
+                    talkKeys[talkType].filter { toon.has(it) }.let { if (it.size < 2) all + "base" else it }
+                }.ifEmpty { listOf("base") }
                 var n = ks.random(); if (n == mouth && ks.size > 1) n = (ks - mouth).random()
                 mouth = n
-                go(n, if (talkType == 2) step + 8 else step, rnd(20, if (talkType == 2) 110 else 70))
+                go(n, step, rnd(25, if (talkType == 2) 90 else 60))
             }
             "thinking" -> {
                 if (toon.has("think")) go("think", step * 2, 400) else go("base", step, 300)
             }
             else -> {
-                if (cur != "base" && !(state == "listening" && cur == "rest")) { go("base", step * 2, 0); return }
+                if (cur != "base" && !(st == "listening" && cur == "rest")) { go("base", step * 2, 0); return }
                 if (now > blinkAt && toon.has("blink")) {
                     blinkAt = now + rnd(2200, 5200)
                     go("blink", step, 50); go("base", step, 0)
                     if (Math.random() < 0.18) { go("blink", step, 40); go("base", step, 0) }
                     return
                 }
-                if (state != "listening" && now > actAt) {
+                if (st != "listening" && st != "pause" && now > actAt) {
                     actAt = now + rnd(7000, 14000)
                     val acts = listOf("yawn", "lookl", "lookr", "rest", "half", "happy").filter { toon.has(it) }
                     if (acts.isNotEmpty()) { val a = acts.random(); go(a, step * 2, if (a == "yawn") 1100 else rnd(700, 1600)); go("base", step * 2, 0); return }
@@ -110,8 +118,8 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
 
     override fun onDraw(cv: Canvas) {
         val now = System.currentTimeMillis()
-        if (state != lastState) {
-            val prev = lastState; lastState = state
+        if (st != lastState) {
+            val prev = lastState; lastState = st
             q.clear(); if (prev == "speaking") { mouth = "base"; go("base", step, 0) }
             nextAt = 0
         }
@@ -130,7 +138,7 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
         val dw = toon.w * s; val dh = toon.h * s
         val cx = w / 2; val bottom = h / 2 + dh / 2
         val bob = sin(t * 2.1f) * 3.2f * d
-        if (state == "listening" || state == "speaking") {
+        if (st == "listening" || st == "speaking") {
             val pulse = (sin(t * 5f) + 1) / 2
             pp.shader = RadialGradient(cx, h / 2, max(dw, dh) * 0.62f, intArrayOf(0x668B5CF6.toInt() + ((pulse * 40).toInt() shl 24), 0x334285F4, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
             cv.drawCircle(cx, h / 2, max(dw, dh) * 0.62f, pp); pp.shader = null
@@ -138,7 +146,7 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
         val sh = 1f - (bob / (3.2f * d) + 1) * 0.08f
         pp.color = 0x33000000; cv.drawOval(RectF(cx - dw * 0.32f * sh, bottom - 4 * d, cx + dw * 0.32f * sh, bottom + 4 * d), pp)
         cam.save()
-        val ry = sin(t * 0.8f) * (if (state == "thinking") 12f else 7f); val rx = sin(t * 0.6f) * 3f
+        val ry = sin(t * 0.8f) * (if (st == "thinking") 12f else 7f); val rx = sin(t * 0.6f) * 3f
         cam.rotateY(ry); cam.rotateX(rx); cam.getMatrix(mx); cam.restore()
         mx.preTranslate(-cx, -h / 2); mx.postTranslate(cx, h / 2)
         cv.save(); cv.concat(mx)

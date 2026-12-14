@@ -34,6 +34,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> Unit) {
+    companion object { @Volatile var level = 0f; @Volatile var levelAt = 0L; @Volatile var playing = false }
     private var sr: SpeechRecognizer? = null
     private val client = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
 
@@ -140,7 +141,15 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
             p.setOnErrorListener { _, _, _ -> l.countDown(); true }
             p.prepare(); mp = p; p.start()
             val g = gen
-            while (!l.await(150, TimeUnit.MILLISECONDS)) if (g != gen) break
+            val vz = try { android.media.audiofx.Visualizer(p.audioSessionId).apply { measurementMode = android.media.audiofx.Visualizer.MEASUREMENT_MODE_PEAK_RMS; enabled = true } } catch (_: Throwable) { null }
+            val pk = android.media.audiofx.Visualizer.MeasurementPeakRms()
+            playing = true
+            while (!l.await(40, TimeUnit.MILLISECONDS)) {
+                if (g != gen) break
+                if (vz != null) try { if (vz.getMeasurementPeakRms(pk) == 0) { level = ((pk.mRms + 4800) / 3600f).coerceIn(0f, 1f); levelAt = System.currentTimeMillis() } } catch (_: Throwable) {}
+            }
+            playing = false; level = 0f
+            try { vz?.release() } catch (_: Throwable) {}
             try { p.release() } catch (_: Throwable) {}
             mp = null
         } catch (_: Throwable) {}
@@ -163,10 +172,12 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
         })
         t.language = Locale.forLanguageTag(it.lang)
         t.setSpeechRate(1f + it.rate / 100f)
+        playing = true
         t.speak(it.text, TextToSpeech.QUEUE_FLUSH, null, "u" + System.nanoTime())
         val g = gen
         val deadline = System.currentTimeMillis() + 120_000
         while (!l.await(150, TimeUnit.MILLISECONDS)) if (g != gen || System.currentTimeMillis() > deadline) break
+        playing = false
     }
 
     private fun xml(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")

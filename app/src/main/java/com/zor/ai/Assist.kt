@@ -277,7 +277,7 @@ object Assist {
             p.color = 0x66FF7A90; cv.drawCircle(cx - r * 0.42f, ey + r * 0.2f, r * 0.07f, p); cv.drawCircle(cx + r * 0.42f, ey + r * 0.2f, r * 0.07f, p)
             p.color = ink
             val my = ey + r * 0.24f
-            if (state == "speaking") { val o = (abs(sin(t * 11f)) * 0.7f + 0.3f) * r * 0.08f; cv.drawOval(RectF(cx - r * 0.08f, my - o, cx + r * 0.08f, my + o), p) }
+            if (state == "speaking" || Voice.playing) { val o = (abs(sin(t * 11f)) * 0.7f + 0.3f) * r * 0.08f; cv.drawOval(RectF(cx - r * 0.08f, my - o, cx + r * 0.08f, my + o), p) }
             else { p.style = Paint.Style.STROKE; p.strokeWidth = 2.4f * d; cv.drawArc(RectF(cx - r * 0.1f, my - r * 0.07f, cx + r * 0.1f, my + r * 0.07f), 20f, 140f, false, p); p.style = Paint.Style.FILL }
             cv.restore()
         }
