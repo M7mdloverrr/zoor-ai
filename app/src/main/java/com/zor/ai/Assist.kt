@@ -68,9 +68,10 @@ object Assist {
         }
         val id = labels.optString("avatar", "bridge")
         val toon = if (id == "classic") null else Toon.load(ctx, id)
-        val av = if (toon != null) ToonView(ctx, toon) else AvatarView(ctx)
+        val sq = if (toon == null && id != "classic") Seq.load(ctx, id) else null
+        val av = if (toon != null) ToonView(ctx, toon) else if (sq != null) SeqView(ctx, sq) else AvatarView(ctx)
         val k = labels.optDouble("avSize", 1.0).toFloat().coerceIn(0.6f, 1.6f)
-        val aw = dpi(((if (toon != null && toon.w > toon.h * 1.3f) 210 else 150) * k).toInt()); val ah = dpi((150 * k).toInt())
+        val aw = dpi(((if ((toon != null && toon.w > toon.h * 1.3f) || (sq != null && sq.w > sq.h * 1.3f)) 210 else 150) * k).toInt()); val ah = dpi((150 * k).toInt())
         av.setOnClickListener { it.performHapticFeedback(1); emit(JSONObject().put("mode", "tap")) }
         val x = TextView(ctx).apply {
             text = "✕"; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER

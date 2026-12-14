@@ -71,7 +71,7 @@ const Pages = window.Pages = {
         ${R.link('permissions', '🛡', t('permissions'))}
         ${R.link('memory', '🧠', t('memory'), MEM.length || '')}
         ${R.sw('bubble', t('bubble'), t('bubbleH'))}
-        ${R.seg('avatar', t('avatar'), [['bridge', t('avBridge')], ['tower', t('avTower')], ['clippy', 'Clippy'], ['classic', t('avClassic')]].filter(([v]) => v === 'classic' || (N.avatars?.() || 'bridge,tower,clippy').split(',').includes(v)))}
+        ${R.seg('avatar', t('avatar'), [['bridge', t('avBridge')], ['flags', t('avFlags')], ['mini', t('avMini')], ['tower', t('avTower')], ['clippy', 'Clippy'], ['classic', t('avClassic')]].filter(([v]) => v === 'classic' || (N.avatars?.() || 'bridge,flags,mini,tower,clippy').split(',').includes(v)))}
         ${R.seg('avSize', t('avSize'), [[0.75, 'S'], [1, 'M'], [1.3, 'L']])}
         <div class="row tap" id="asPick"><span class="ri">📷</span><div class="lbl">${t('asPickT')}<small>${N.assistActive?.() ? '✓' : t('asPickH')}</small></div><span style="color:var(--tx3)">›</span></div>
         ${R.link('voiceSettings', '🎙', t('voiceSet'))}
