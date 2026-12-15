@@ -6,8 +6,10 @@ import android.view.View
 import org.json.JSONObject
 import kotlin.math.*
 
-class Toon(val w: Int, val h: Int, val base: Bitmap, val frames: Map<String, Patch>, val trans: Map<String, List<String>>, val fps: Int) {
+class Toon(val w: Int, val h: Int, val base: Bitmap, val frames: Map<String, Patch>, val trans: Map<String, List<String>>, val fps: Int, val face: Face? = null) {
     class Patch(val x: Int, val y: Int, val bmp: Bitmap)
+    class Brow(val x: Int, val y: Int, val dir: Int, val bmp: Bitmap)
+    class Face(val eyes: List<FloatArray>, val cheeks: List<FloatArray>, val head: FloatArray, val lid: Int, val lash: Int, val brows: List<Brow>, val bubble: PointF?)
 
     fun has(k: String) = k == "base" || frames.containsKey(k)
 
@@ -36,7 +38,15 @@ class Toon(val w: Int, val h: Int, val base: Bitmap, val frames: Map<String, Pat
                 val tr = HashMap<String, List<String>>()
                 val tj = j.getJSONObject("trans")
                 for (k in tj.keys()) { val a = tj.getJSONArray(k); tr[k] = List(a.length()) { a.getString(it) } }
-                Toon(j.getInt("w"), j.getInt("h"), bmp(j.getString("base")), fr, tr, j.optInt("fps", 30)).also { cache.clear(); cache[id] = it }
+                val face = j.optJSONObject("face")?.let { f ->
+                    fun arrs(k: String) = f.optJSONArray(k)?.let { a -> List(a.length()) { i -> a.getJSONArray(i).let { e -> FloatArray(e.length()) { n -> e.getDouble(n).toFloat() } } } } ?: emptyList()
+                    val hd = f.optJSONArray("head")?.let { e -> FloatArray(e.length()) { n -> e.getDouble(n).toFloat() } } ?: floatArrayOf(j.getInt("w") / 2f, j.getInt("h") / 3f, j.getInt("w") / 3f, j.getInt("h") / 4f)
+                    val bj = f.optJSONArray("brows")
+                    val brows = if (bj == null) emptyList() else List(bj.length()) { i -> bj.getJSONObject(i).let { b -> Toon.Brow(b.getInt("x"), b.getInt("y"), b.optInt("in", 1), bmp(b.getString("f"))) } }
+                    val bb = f.optJSONArray("bubble")?.let { PointF(it.getDouble(0).toFloat(), it.getDouble(1).toFloat()) }
+                    Toon.Face(arrs("eyes"), arrs("cheeks"), hd, Color.parseColor(f.optString("lid", "#F5D5C0")), Color.parseColor(f.optString("lash", "#3A2018")), brows, bb)
+                }
+                Toon(j.getInt("w"), j.getInt("h"), bmp(j.getString("base")), fr, tr, j.optInt("fps", 30), face).also { cache.clear(); cache[id] = it }
             } catch (_: Throwable) { null }
         }
     }
@@ -61,6 +71,18 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
     private val t0 = System.currentTimeMillis(); private var last = t0
     private val step = 1000L / toon.fps
     private val star = Path()
+    private var md = ""; private var mdraw = ""; private var moodSeen = 0L; private var moodT0 = 0L; private var moodUntil = 0L; private var mk = 0f; private var bubK = 0f; private var bubEmo = ""
+    private val fp = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val clr = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
+    private val atop = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+    private val emo = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
+    private val bubP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val clip = Path(); private val lidP = Path(); private val edgeP = Path()
+    private fun moodLen(m: String) = when (m) { "angry" -> 5500L; "shy" -> 4500L; "happy" -> 4000L; "sad" -> 5500L; "surprised" -> 2800L; "bored" -> 8000L; "love" -> 4500L; else -> 3500L }
+    private fun moodEmoji(m: String) = when (m) { "angry" -> "😠"; "shy" -> "😳"; "happy" -> "😄"; "sad" -> "😢"; "surprised" -> "😮"; "bored" -> "🥱"; "love" -> "😍"; else -> "" }
+    private fun moodMouth(): String? = if (md.isEmpty()) null else when (md) {
+        "angry", "sad" -> pick("frown", "closed").firstOrNull(); "bored" -> pick("flat", "closed").firstOrNull(); "surprised" -> pick("oh").firstOrNull()
+        "happy", "love" -> pick("wide", "open").firstOrNull(); "shy" -> pick("closed").firstOrNull(); else -> null }
 
     init { blinkAt = t0 + 1800; actAt = t0 + 4500; startAct("hop", t0) }
 
@@ -135,13 +157,15 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
                 go(ks.random(), step * 2, rnd(500, 1100))
             }
             else -> {
+                val rest = moodMouth() ?: "base"
+                if (md.isNotEmpty() && rest != "base") { if (cur != rest) { go(rest, step * 2, 0); return }; q.addLast(rest to 120); return }
                 if (now > blinkAt && toon.has("blink")) {
                     blinkAt = now + rnd(2000, 4800)
                     go("blink", step, 55); go("base", step, 0)
                     if (Math.random() < 0.2) { go("blink", step, 45); go("base", step, 0) }
                     return
                 }
-                if ((st == "idle" || st == "listening") && act.isEmpty() && now > actAt) {
+                if ((st == "idle" || st == "listening") && act.isEmpty() && md.isEmpty() && now > actAt) {
                     actAt = now + rnd(4400, 5600)
                     val pool = if (st == "listening") listOf("tiltl", "tiltr", "nod", "lookl", "lookr", "peek")
                         else listOf("hop", "wiggle", "lookl", "lookr", "tiltl", "tiltr", "nod", "happy", "peek", "yawn", "spin", "hop", "happy")
@@ -192,6 +216,112 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
         pp.color = col; cv.drawPath(star, pp)
     }
 
+    private var moodDrawn = false
+
+    private fun moodBuf(now: Long) {
+        val f = toon.face ?: return
+        val m = mdraw; val k = mk; val t = (now - t0) / 1000f
+        if (f.brows.isNotEmpty() && (m == "angry" || m == "sad" || m == "surprised")) for (b in f.brows) {
+            val rot = (if (m == "angry") 22f else if (m == "sad") -16f else 0f) * k * b.dir
+            val dy = (if (m == "angry") 7f else if (m == "sad") 2f else -9f) * k
+            bc.drawRect(b.x.toFloat(), b.y.toFloat(), (b.x + b.bmp.width).toFloat(), (b.y + b.bmp.height).toFloat(), clr)
+            bc.save(); bc.rotate(rot, b.x + b.bmp.width / 2f, b.y + b.bmp.height / 2f + dy); bc.drawBitmap(b.bmp, b.x.toFloat(), b.y + dy, null); bc.restore()
+        }
+        val lm = when (m) { "angry" -> 1; "bored" -> 2; "sad" -> 3; "happy", "love", "shy" -> 4; else -> 0 }
+        if (lm != 0) for (e in f.eyes) {
+            if (e.size < 4) continue
+            val ex = e[0]; val ey = e[1]; val rx = e[2]; val ry = e[3]
+            val inn = if (f.head[0] > ex) 1f else -1f
+            val o = ex - inn * rx * 1.15f; val i = ex + inn * rx * 1.15f
+            clip.reset(); clip.addOval(RectF(ex - rx * 1.05f, ey - ry * 1.05f, ex + rx * 1.05f, ey + ry * 1.05f), Path.Direction.CW)
+            lidP.reset(); edgeP.reset()
+            val top = ey - ry * 1.2f; val bot = ey + ry * 1.2f
+            when (lm) {
+                1, 3 -> {
+                    val yo = ey - ry + ry * (if (lm == 1) 0.25f else 0.7f) * k; val yi = ey - ry + ry * (if (lm == 1) 0.95f else 0.2f) * k
+                    lidP.moveTo(o, top); lidP.lineTo(i, top); lidP.lineTo(i, yi); lidP.lineTo(o, yo); lidP.close()
+                    edgeP.moveTo(o, yo); edgeP.lineTo(i, yi)
+                }
+                2 -> {
+                    val y = ey - ry + ry * 1.05f * k
+                    lidP.moveTo(o, top); lidP.lineTo(i, top); lidP.lineTo(i, y); lidP.quadTo(ex, y + ry * 0.12f * k, o, y); lidP.close()
+                    edgeP.moveTo(o, y); edgeP.quadTo(ex, y + ry * 0.12f * k, i, y)
+                }
+                else -> {
+                    val y = ey + ry - ry * 0.75f * k
+                    lidP.moveTo(o, bot); lidP.lineTo(o, y + ry * 0.35f * k); lidP.quadTo(ex, y - ry * 0.4f * k, i, y + ry * 0.35f * k); lidP.lineTo(i, bot); lidP.close()
+                    edgeP.moveTo(o, y + ry * 0.35f * k); edgeP.quadTo(ex, y - ry * 0.4f * k, i, y + ry * 0.35f * k)
+                }
+            }
+            bc.save(); bc.clipPath(clip)
+            fp.style = Paint.Style.FILL; fp.color = f.lid; fp.alpha = (255 * k.coerceIn(0f, 1f)).toInt(); bc.drawPath(lidP, fp)
+            fp.style = Paint.Style.STROKE; fp.strokeWidth = ry * 0.09f; fp.strokeCap = Paint.Cap.ROUND; fp.color = f.lash; fp.alpha = (255 * k).toInt(); bc.drawPath(edgeP, fp)
+            bc.restore(); fp.alpha = 255; fp.style = Paint.Style.FILL
+        }
+        if (m == "angry" || m == "sad") {
+            val hx = f.head[0]; val hy = f.head[1] - f.head[3] * 0.35f; val r = max(f.head[2], f.head[3]) * 1.1f
+            val a = ((if (m == "angry") 165f * (0.82f + 0.18f * sin(t * 6f)) else 80f) * k).toInt().coerceIn(0, 255)
+            val col = if (m == "angry") 0xFF1A1A else 0x3A6BFF
+            fp.shader = RadialGradient(hx, hy, r, intArrayOf((a shl 24) or col, ((a * 0.55f).toInt() shl 24) or col, 0), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
+            fp.xfermode = atop; bc.drawRect(0f, 0f, toon.w.toFloat(), toon.h.toFloat(), fp); fp.xfermode = null; fp.shader = null
+        }
+        val blush = (when (m) { "shy" -> 1f; "love" -> 0.85f; "happy" -> 0.4f; else -> 0f }) * k
+        if (blush > 0.01f) for (c in f.cheeks) {
+            if (c.size < 3) continue
+            val r = c[2] * 1.6f
+            fp.shader = RadialGradient(c[0], c[1], r, intArrayOf(((210 * blush).toInt() shl 24) or 0xFF2E50, ((120 * blush).toInt() shl 24) or 0xFF3C5A, 0), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP)
+            fp.xfermode = atop; bc.drawCircle(c[0], c[1], r, fp); fp.xfermode = null; fp.shader = null
+            if (m == "shy") {
+                fp.style = Paint.Style.STROKE; fp.strokeWidth = c[2] * 0.12f; fp.strokeCap = Paint.Cap.ROUND; fp.color = Color.argb((200 * blush).toInt(), 0xD8, 0x20, 0x48)
+                for (n in -1..1) { val x = c[0] + n * c[2] * 0.45f; bc.drawLine(x + c[2] * 0.12f, c[1] - c[2] * 0.3f, x - c[2] * 0.12f, c[1] + c[2] * 0.3f, fp) }
+                fp.style = Paint.Style.FILL
+            }
+        }
+        if (m == "sad" && k > 0.3f) for (e in f.eyes) {
+            if (e.size < 4) continue
+            val inn = if (f.head[0] > e[0]) 1f else -1f
+            for (n in 0..1) {
+                val ph = (t * 0.8f + n * 0.5f) % 1f
+                val x = e[0] - inn * e[2] * 0.55f; val y = e[1] + e[3] * 0.7f + ph * e[3] * 1.4f; val r = e[2] * 0.13f
+                fp.color = Color.argb((k * (1 - ph) * 230).toInt(), 0x78, 0xC4, 0xFF)
+                star.reset(); star.moveTo(x, y - r * 2.2f); star.quadTo(x + r * 1.1f, y - r * 0.4f, x + r, y); star.arcTo(RectF(x - r, y - r, x + r, y + r), 0f, 180f); star.quadTo(x - r * 1.1f, y - r * 0.4f, x, y - r * 2.2f); star.close()
+                bc.drawPath(star, fp)
+            }
+        }
+    }
+
+    private fun moodPose(now: Long) {
+        if (mk < 0.005f) return
+        val k = mk; val p = (now - moodT0) / 1000f; val t = (now - t0) / 1000f
+        when (mdraw) {
+            "angry" -> { aRz += sin(t * 38f) * 2.4f * k * (if (p < 1.2f) 1f else 0.35f); aSx *= 1 + 0.03f * k; aSy *= 1 - 0.02f * k }
+            "shy" -> { aRx += 10 * k; aRz += -7 * k; aSx *= 1 - 0.05f * k; aSy *= 1 - 0.05f * k; aTy += 3 * d * k }
+            "sad" -> { aRx += 12 * k; aTy += 5 * d * k; aSy *= 1 - 0.03f * k }
+            "surprised" -> { val j = if (p < 0.4f) sin(p / 0.4f * PI.toFloat()) else 0f; aTy -= 12 * d * j; aSx *= 1 + 0.06f * k; aSy *= 1 + 0.06f * k }
+            "happy", "love" -> { val b = abs(sin(t * 5f)); aTy -= 4 * d * b * k; aRz += sin(t * 5f) * 3 * k }
+            "bored" -> { aRz += sin(t * 0.9f) * 5 * k; aTy += 4 * d * k; aRx += 6 * k }
+        }
+    }
+
+    private fun bubble(cv: Canvas, w: Float, h: Float, cx: Float, top: Float, dw: Float, dh: Float, s: Float, bottom: Float, off: Float, t: Float) {
+        val k = bubK; val pop = if (k < 1f) (1 + 0.25f * sin(k * PI.toFloat())) * k else 1f
+        val R = 17 * d * pop
+        val anchor = toon.face?.bubble
+        var bx = if (anchor != null) cx - dw / 2 + anchor.x * s else cx + dw * 0.36f
+        var by = (if (anchor != null) bottom - dh + anchor.y * s else top) + off + sin(t * 2f) * 2 * d - R * 0.4f
+        bx = bx.coerceIn(R + 3 * d, w - R - 3 * d); by = by.coerceIn(R + 3 * d, h - R - 3 * d)
+        val al = (k * 245).toInt().coerceIn(0, 255)
+        bubP.alpha = al; bubP.setShadowLayer(4 * d, 0f, 1.5f * d, Color.argb(al / 3, 0, 0, 0))
+        val hx = cx + (bx - cx) * 0.25f; val hy = top + dh * 0.05f
+        cv.drawCircle(hx + (bx - hx) * 0.35f, hy + (by - hy) * 0.35f, 2.6f * d * pop, bubP)
+        cv.drawCircle(hx + (bx - hx) * 0.62f, hy + (by - hy) * 0.62f, 4.2f * d * pop, bubP)
+        cv.drawCircle(bx - R * 0.55f, by + R * 0.15f, R * 0.7f, bubP); cv.drawCircle(bx + R * 0.55f, by + R * 0.1f, R * 0.72f, bubP); cv.drawCircle(bx, by - R * 0.25f, R * 0.85f, bubP)
+        bubP.clearShadowLayer()
+        cv.drawCircle(bx - R * 0.55f, by + R * 0.15f, R * 0.7f, bubP); cv.drawCircle(bx + R * 0.55f, by + R * 0.1f, R * 0.72f, bubP); cv.drawCircle(bx, by - R * 0.25f, R * 0.85f, bubP)
+        emo.textSize = R * 1.05f; emo.alpha = al
+        cv.drawText(bubEmo, bx, by + emo.textSize * 0.32f, emo)
+    }
+
     override fun onDraw(cv: Canvas) {
         val now = System.currentTimeMillis()
         val dt = (now - last).coerceIn(0, 100) / 1000f; last = now
@@ -204,15 +334,20 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
             if (st == "speaking" || st == "thinking") act = ""
             if (st == "idle" || st == "listening") actAt = now + rnd(3000, 4500)
         }
+        if (moodAt != moodSeen) { moodSeen = moodAt; md = mood; mdraw = md; moodT0 = now; moodUntil = now + moodLen(md); act = ""; if (st != "speaking") { q.clear(); nextAt = 0 } }
+        if (md.isNotEmpty() && now > moodUntil) { md = ""; if (st != "speaking") { q.clear(); nextAt = 0 } }
+        mk += ((if (md.isNotEmpty()) 1f else 0f) - mk) * (1 - exp(-dt / 0.16f))
         if (act.isNotEmpty() && now - actT0 > actDur) act = ""
         if (now >= nextAt) {
             if (q.isEmpty()) plan(now)
             q.removeFirstOrNull()?.let { (f, dur) -> cur = f; nextAt = now + dur }
         }
-        if (shown != cur) {
+        if (shown != cur || mk > 0.004f || moodDrawn) {
             shown = cur
             bc.drawColor(0, PorterDuff.Mode.CLEAR); bc.drawBitmap(toon.base, 0f, 0f, null)
             toon.frames[cur]?.let { bc.drawBitmap(it.bmp, it.x.toFloat(), it.y.toFloat(), src) }
+            moodDrawn = mk > 0.004f
+            if (moodDrawn) moodBuf(now)
         }
         val t = (now - t0) / 1000f
         val k = 1 - exp(-dt / 0.28f)
@@ -224,6 +359,7 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
         val glowT = when (st) { "listening" -> 1f; "speaking" -> 0.5f + energy * 0.5f; "thinking" -> 0.8f; else -> 0f }
         tilt += (tiltT - tilt) * k; lean += (leanT - lean) * k; sway += (swayT - sway) * k; glow += (glowT - glow) * (1 - exp(-dt / 0.2f))
         actT(now)
+        moodPose(now)
 
         val w = width.toFloat(); val h = height.toFloat()
         val s = min(w * 0.88f / toon.w, h * 0.72f / toon.h)
@@ -269,14 +405,15 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
         cv.restore()
 
         val top = bottom - dh + aTy + bob
-        if (st == "thinking") {
-            for (i in 0..2) {
-                val a = t * 2.4f + i * 2 * pi / 3
-                val z = sin(a)
-                val r = (2.6f + 1.2f * (z + 1) / 2) * d
-                pp.color = Color.argb((150 + 90 * (z + 1) / 2).toInt(), 0xC4, 0xB5, 0xFD)
-                cv.drawCircle(cx + cos(a) * dw * 0.22f, top - 2 * d + z * 4 * d, r, pp)
-            }
+        val want = if (mk > 0.05f && md.isNotEmpty()) moodEmoji(md) else if (st == "thinking") "🤔" else ""
+        if (want.isNotEmpty() && want != bubEmo) { if (bubK < 0.2f || bubEmo.isEmpty()) bubEmo = want else bubK -= dt * 8 }
+        bubK = (bubK + (if (want.isNotEmpty() && want == bubEmo) dt else -dt) * 4.5f).coerceIn(0f, 1f)
+        if (bubK < 0.01f && want.isEmpty()) bubEmo = ""
+        if (bubK > 0.01f && bubEmo.isNotEmpty()) bubble(cv, w, h, cx, top, dw, dh, s, bottom, bob + aTy, t)
+        if (mk > 0.05f && mdraw == "angry") for (i in 0..1) {
+            val ph = (t * 1.3f + i * 0.5f) % 1f; val sx2 = cx + (if (i == 0) -1 else 1) * dw * 0.26f
+            pp.color = Color.argb((mk * (1 - ph) * 150).toInt(), 0xEE, 0xEE, 0xEE)
+            cv.drawCircle(sx2 + sin(ph * 6f) * 3 * d, top + dh * 0.12f - ph * 26 * d, (3 + ph * 6) * d, pp)
         }
         if (act == "happy" || act == "hop" && now - actT0 < 500) {
             val p = ((now - actT0).toFloat() / actDur).coerceIn(0f, 1f)

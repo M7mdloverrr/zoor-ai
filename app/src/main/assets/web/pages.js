@@ -72,7 +72,7 @@ const Pages = window.Pages = {
         ${R.link('memory', '🧠', t('memory'), MEM.length || '')}
         ${R.sw('bubble', t('bubble'), t('bubbleH'))}
         ${R.seg('avatar', t('avatar'), [['bridge', t('avBridge')], ['tower', t('avTower')], ['clippy', 'Clippy'], ['classic', t('avClassic')]].filter(([v]) => v === 'classic' || (N.avatars?.() || 'bridge,tower,clippy').split(',').includes(v)))}
-        ${R.seg('avSize', t('avSize'), [[0.75, 'S'], [1, 'M'], [1.3, 'L']])}
+        ${R.range('avSize', t('avSize'), 0.5, 2, 0.05, x => Math.round(x * 100) + '%')}
         <div class="row tap" id="asPick"><span class="ri">📷</span><div class="lbl">${t('asPickT')}<small>${N.assistActive?.() ? '✓' : t('asPickH')}</small></div><span style="color:var(--tx3)">›</span></div>
         ${R.link('voiceSettings', '🎙', t('voiceSet'))}
         ${R.link('terminal', '›_', t('linux'))}
@@ -111,7 +111,7 @@ const Pages = window.Pages = {
       </div>
       <p style="text-align:center;color:var(--tx3);font-size:12px;margin-top:18px">${t('appName')} v${esc(inf.version)} · ${esc(inf.abi)}<br>${t('dev')}</p>`,
       root => {
-        fmts.font = x => x + 'px'; fmts.temp = x => (+x).toFixed(2);
+        fmts.font = x => x + 'px'; fmts.avSize = x => Math.round(x * 100) + '%'; fmts.temp = x => (+x).toFixed(2);
         const ap = $('#asPick', root); if (ap) ap.onclick = () => N.assistSettings();
         bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') N.llmUnload(); if (p === 'bubble') syncBubble(true); if (p === 'avatar' || p === 'avSize') syncBubble(false) });
         $('#langSeg', root).onclick = ev => { const b = ev.target.closest('button'); if (!b) return; S.lang = b.dataset.l; saveS(); applyLang(); $('#pageTitle').textContent = t('settings'); stack[stack.length - 1].title = t('settings'); Pages.refresh() };

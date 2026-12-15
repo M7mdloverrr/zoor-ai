@@ -340,8 +340,10 @@ function renderAttach() {
 Z.listen('pick', o => { (o.files || []).forEach(f => attachments.push(f)); renderAttach() });
 const Assist = { on: false, ask: false, ui(s, x = '') { if (Assist.on) try { N.assistUi(s, x) } catch {} } };
 Z.listen('assist', async o => {
-  if (o.mode === 'voice') { Pages.closeAll(); if (!Voice.on) { newChat(); Assist.on = true; await Voice.open() } else { Assist.on = true; Assist.ui(Voice.phase) } }
-  else if (o.mode === 'tap') { if (Voice.on) $('#vMic')?.click() }
+  if (o.mode === 'voice') { Pages.closeAll(); if (!Voice.on) { newChat(); Assist.on = true; await Voice.open() } else { Assist.on = true; if (Voice.phase === 'idle') Voice.listen(); else Assist.ui(Voice.phase) } }
+  else if (o.mode === 'tap') { if (Voice.on) { if (Voice.phase === 'listening' && !Voice.said()) Voice.listen(); else $('#vMic')?.click() } }
+  else if (o.mode === 'expand') { Assist.on = false }
+  else if (o.mode === 'avsize') { S.avSize = Math.round(+o.k * 100) / 100; saveS() }
   else if (o.mode === 'close') { Assist.on = false; if (Voice.on) Voice.close() }
   else if (o.mode === 'bubbleOff') { S.bubble = false; saveS() }
   else if (o.mode === 'avatar') { S.avatar = o.id; saveS() }
@@ -453,8 +455,8 @@ const Voice = {
   close() { if (Assist.on) { Assist.on = false; try { N.assistUi('closed', '') } catch {} } Voice.on = false; N.sttStop(); N.ttsStop(); stopGen(); $('#voiceUI').classList.add('hidden'); N.keepScreen(false); Voice.set('idle') },
   set(p) { Voice.phase = p; Assist.ui(p); const u = $('#voiceUI'); u.classList.toggle('speaking', p === 'speaking'); u.classList.toggle('thinking', p === 'thinking'); $('#vState').textContent = { listening: t('listening'), thinking: t('thinking'), speaking: t('speaking'), idle: t('tapToTalk') }[p] || '' },
   acc: '', cur: '', tm: 0,
-  listen() { if (!Voice.on) return; N.ttsStop(); clearTimeout(Voice.tm); Voice.acc = Voice.cur = ''; Voice.set('listening'); $('#vText').textContent = ''; Voice.mic() },
-  mic() { N.sttStart(sttLang(), !isOnline()) },
+  listen() { if (!Voice.on) return; N.ttsStop(); clearTimeout(Voice.tm); Voice.acc = Voice.cur = ''; Voice.set('listening'); $('#vText').textContent = ''; clearTimeout(Voice.bt); Voice.bt = setTimeout(() => { if (Voice.on && Voice.phase === 'listening' && !Voice.said()) Assist.ui('mood:bored') }, 20000); Voice.mic() },
+  mic() { Voice.rdy = 0; N.sttStart(sttLang(), !isOnline()); clearTimeout(Voice.wd); Voice.wd = setTimeout(() => { if (Voice.on && Voice.phase === 'listening' && !Voice.rdy) Voice.mic() }, 2500) },
   said() { return (Voice.acc + ' ' + Voice.cur).replace(/\s+/g, ' ').trim() },
   // answer only after a real pause; the mic keeps listening so the user can continue
   arm() {
@@ -464,6 +466,7 @@ const Voice = {
   },
   async heard(text) {
     if (!text.trim()) return Voice.listen();
+    clearTimeout(Voice.bt); const md = moodOf(text); if (md) Assist.ui('mood:' + md);
     Voice.set('thinking'); $('#vText').textContent = text;
     Voice.buf = ''; Voice.spoken = 0; Voice.pendingSpeech = 0;
     let m = null;
@@ -481,6 +484,14 @@ const Voice = {
     for (const p of parts) { Voice.spoken += p.raw; if (p.s.trim()) { Voice.pendingSpeech++; ttsCfg(); N.ttsSpeak(uid('t'), p.s, Voice.voiceFor(p.s), S.voice.rate | 0, S.voice.engine) } }
   }
 };
+const MOODS = [
+  ['angry', /(غبي|حمار|اهبل|أهبل|تافه|سخيف|اخرس|إخرس|اسكت|كلب|حقير|فاشل|زفت|بكرهك|stupid|idiot|dumb|shut up|useless|hate you|dumm|blöd|halt die klappe|nutzlos)/i],
+  ['shy', /(شاطر|ذكي|حلو|رائع|جميل|ممتاز|بحبك|احبك|أحبك|عبقري|برافو|كيوت|يعطيك العافية|good job|smart|genius|love you|awesome|amazing|cute|clever|brilliant|well done|toll|klug|süß|liebe dich|genial|gut gemacht)/i],
+  ['sad', /(حزين|زعلان|مكتئب|تعبان|مات|توفي|وفاة|مريض|sad|depressed|died|lonely|sick|traurig|gestorben|einsam|krank)/i],
+  ['happy', /(شكرا|شكراً|يسلمو|ههه|نكتة|مبروك|thank|haha|lol|joke|congrat|danke|witz|glückwunsch)/i],
+  ['surprised', /(واو|معقول|مستحيل|wow|no way|omg|really\?|krass|wirklich\?)/i]
+];
+const moodOf = s => (MOODS.find(([, r]) => r.test(s)) || [])[0] || '';
 function splitSentences(text, keepTail = false, minFirst = 40) {
   const out = []; const re = /[^.!?؟。\n]+[.!?؟。\n]+|[^.!?؟。\n]+$/g; let m; const arr = [];
   while ((m = re.exec(text))) arr.push(m[0]);
@@ -493,11 +504,12 @@ function splitSentences(text, keepTail = false, minFirst = 40) {
   return out.map(s => ({ s: s.trim(), raw: s.length }));
 }
 Z.listen('stt', o => {
+  if (o.type === 'ready' || o.type === 'begin' || o.type === 'partial') Voice.rdy = 1;
   if (o.type === 'partial') { if (Voice.on) { if (Voice.phase !== 'listening') return; clearTimeout(Voice.tm); Voice.cur = o.text; $('#vText').textContent = Voice.said() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
   else if (o.type === 'begin') { if (Voice.on) clearTimeout(Voice.tm) }
   else if (o.type === 'final') { if (Voice.on) { if (Voice.phase !== 'listening') return; Voice.acc = (Voice.acc + ' ' + o.text).trim(); Voice.cur = ''; $('#vText').textContent = Voice.said(); Voice.arm(); Voice.mic() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
   else if (o.type === 'rms' && Voice.on) $('#orb').style.transform = `scale(${1 + Math.max(0, Math.min(10, o.v)) / 40})`;
-  else if (o.type === 'error') { if (Voice.on) { if (Voice.phase !== 'listening') return; if (Voice.cur) { Voice.acc = Voice.said(); Voice.cur = '' } if (Voice.acc) Voice.arm(); setTimeout(() => Voice.on && Voice.phase === 'listening' && Voice.mic(), 250) } else stopDictate() }
+  else if (o.type === 'error') { if (Voice.on) { if (Voice.phase !== 'listening') return; if (Voice.cur) { Voice.acc = Voice.said(); Voice.cur = '' } if (Voice.acc) Voice.arm(); setTimeout(() => Voice.on && Voice.phase === 'listening' && Voice.mic(), o.code === 8 ? 700 : 250) } else stopDictate() }
 });
 Z.listen('tts', o => {
   if (!Voice.on) return;
