@@ -53,76 +53,132 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
     private val mx = Matrix()
     private val q = ArrayDeque<Pair<String, Long>>()
     private var cur = "base"; private var shown = ""
-    private var st = "idle"
-    private var nextAt = 0L; private var lastState = ""
-    private var blinkAt = 0L; private var actAt = 0L; private var talkType = 0; private var typeUntil = 0L
-    private var mouth = "base"
-    private val t0 = System.currentTimeMillis()
+    private var st = "idle"; private var lastState = ""
+    private var nextAt = 0L; private var blinkAt = 0L; private var actAt = 0L
+    private var style = 0; private var styleUntil = 0L
+    private var act = ""; private var lastAct = ""; private var actT0 = 0L; private var actDur = 1L
+    private var energy = 0f; private var tilt = 0f; private var lean = 0f; private var sway = 0f; private var glow = 0f
+    private val t0 = System.currentTimeMillis(); private var last = t0
     private val step = 1000L / toon.fps
+    private val star = Path()
 
-    init {
-        val now = System.currentTimeMillis()
-        blinkAt = now + 2500; actAt = now + 9000
-        if (toon.has("wave")) {
-            go("wave", step * 2, 260)
-            repeat(2) { if (toon.has("wave2")) { go("wave2", step * 2, 60); go("wave", step * 2, 60) } }
-            go("base", step * 2, 0)
-        }
-    }
+    init { blinkAt = t0 + 1800; actAt = t0 + 4500; startAct("hop", t0) }
 
     private fun rnd(a: Long, b: Long) = a + (Math.random() * (b - a)).toLong()
+    private fun rf() = Math.random().toFloat()
     private fun go(k: String, per: Long, hold: Long) {
         val from = q.lastOrNull()?.first ?: cur
         val p = toon.path(from, k)
         p.forEachIndexed { i, f -> q.addLast(f to if (i == p.lastIndex) per + hold else per) }
         if (p.isEmpty() && hold > 0) q.addLast(from to hold)
     }
+    private fun pick(vararg ks: String) = ks.filter { toon.has(it) }
+    private fun startAct(a: String, now: Long) {
+        act = a; lastAct = a; actT0 = now
+        actDur = when (a) { "hop" -> 900; "spin" -> 1400; "wiggle" -> 900; "nod" -> 1000; "lookl", "lookr" -> 1800; "tiltl", "tiltr" -> 1700; "happy" -> 1500; "peek" -> 1300; "yawn" -> 1900; else -> 1000 }
+    }
+    private fun energyOf(k: String) = when (k) { "closed" -> 0.08f; "half" -> 0.4f; "oh" -> 0.6f; "open" -> 0.78f; "wide", "base" -> 1f; else -> if (k.endsWith("#0")) 0.3f else 0.55f }
 
-    private val talkKeys = listOf(listOf("closed", "open"), listOf("open", "wide"), listOf("closed", "wide", "oh", "ee"))
+    private fun mouthFor(lv: Float): List<String> = when {
+        lv < 0.13f -> pick("closed")
+        lv < 0.38f -> pick("half", "closed", "oh")
+        lv < 0.68f -> pick("open", "oh", "half")
+        else -> pick("wide", "base", "open")
+    }.ifEmpty { pick("open", "closed", "base") }
+
+    private fun synth(): Float {
+        val gap = when (style) { 0 -> 0.14; 1 -> 0.08; else -> 0.1 }
+        if (Math.random() < gap) return 0.04f
+        return when (style) { 0 -> 0.18f + rf() * 0.45f; 1 -> 0.3f + rf() * 0.7f; else -> if (cur == "closed" || cur == "half") 0.6f + rf() * 0.4f else rf() * 0.4f }
+    }
+
     private fun plan(now: Long) {
         when (st) {
             "speaking" -> {
-                val all = listOf("closed", "open", "wide", "oh", "ee").filter { toon.has(it) }
-                val ks = if (now - Voice.levelAt < 250) {
-                    val lv = Voice.level
-                    (when { lv < 0.15f -> listOf("closed"); lv < 0.5f -> listOf("open", "oh", "ee", "base"); else -> listOf("wide", "open", "oh") }).filter { toon.has(it) }.ifEmpty { all }
-                } else {
-                    if (now > typeUntil) { talkType = (0..2).random(); typeUntil = now + rnd(1200, 2600) }
-                    talkKeys[talkType].filter { toon.has(it) }.let { if (it.size < 2) all + "base" else it }
-                }.ifEmpty { listOf("base") }
-                var n = ks.random(); if (n == mouth && ks.size > 1) n = (ks - mouth).random()
-                mouth = n
-                go(n, step, rnd(25, if (talkType == 2) 90 else 60))
+                if (now > styleUntil) { style = (0..2).random(); styleUntil = now + rnd(1400, 3200) }
+                val fresh = now - Voice.levelAt < 300
+                val lv = if (fresh) Voice.level else synth()
+                val ks = mouthFor(lv)
+                var n = ks.random(); if (n == cur && ks.size > 1) n = (ks - cur).random()
+                val hold = if (fresh) 30L else when (style) { 0 -> rnd(70, 140); 1 -> rnd(45, 95); else -> rnd(55, 170) }
+                go(n, 16, if (n == "closed" && lv < 0.05f) hold + rnd(60, 160) else hold)
             }
             "thinking" -> {
-                if (toon.has("think")) go("think", step * 2, 400) else go("base", step, 300)
+                if (now > blinkAt && toon.has("blink")) { blinkAt = now + rnd(2600, 4800); go("blink", step, 60); go("closed", step, 0); return }
+                val ks = pick("closed", "closed", "oh", "half")
+                if (ks.isEmpty()) { q.addLast(cur to 300); return }
+                go(ks.random(), step * 2, rnd(500, 1100))
             }
             else -> {
-                if (cur != "base" && !(st == "listening" && cur == "rest")) { go("base", step * 2, 0); return }
                 if (now > blinkAt && toon.has("blink")) {
-                    blinkAt = now + rnd(2200, 5200)
-                    go("blink", step, 50); go("base", step, 0)
-                    if (Math.random() < 0.18) { go("blink", step, 40); go("base", step, 0) }
+                    blinkAt = now + rnd(2000, 4800)
+                    go("blink", step, 55); go("base", step, 0)
+                    if (Math.random() < 0.2) { go("blink", step, 45); go("base", step, 0) }
                     return
                 }
-                if (st != "listening" && st != "pause" && now > actAt) {
-                    actAt = now + rnd(7000, 14000)
-                    val acts = listOf("yawn", "lookl", "lookr", "rest", "half", "happy").filter { toon.has(it) }
-                    if (acts.isNotEmpty()) { val a = acts.random(); go(a, step * 2, if (a == "yawn") 1100 else rnd(700, 1600)); go("base", step * 2, 0); return }
+                if ((st == "idle" || st == "listening") && act.isEmpty() && now > actAt) {
+                    actAt = now + rnd(4400, 5600)
+                    val pool = if (st == "listening") listOf("tiltl", "tiltr", "nod", "lookl", "lookr", "peek")
+                        else listOf("hop", "wiggle", "lookl", "lookr", "tiltl", "tiltr", "nod", "happy", "peek", "yawn", "spin", "hop", "happy")
+                    val a = (pool - lastAct).random()
+                    startAct(a, now)
+                    when (a) {
+                        "yawn" -> { if (toon.has("oh")) { go(pick("half").firstOrNull() ?: "oh", step * 2, 150); go("oh", step * 3, 900); go(pick("closed").firstOrNull() ?: "base", step * 2, 250); if (toon.has("blink")) { go("blink", step, 80); } }; go("base", step * 2, 0) }
+                        "happy" -> { go(pick("wide", "open").firstOrNull() ?: "base", step * 2, 700); go("base", step * 2, 0) }
+                        "peek" -> { if (toon.has("oh")) { go("oh", step * 2, 600); go("base", step * 2, 0) } }
+                    }
+                    return
                 }
+                if (cur != "base") { go("base", step * 2, 0); return }
                 q.addLast("base" to 120)
             }
         }
     }
 
+    private var aTy = 0f; private var aRz = 0f; private var aRy = 0f; private var aRx = 0f; private var aSx = 1f; private var aSy = 1f; private var aLift = 0f
+    private fun bell(p: Float, a: Float = 0.22f): Float { val x = when { p < a -> p / a; p > 1 - a -> (1 - p) / a; else -> 1f }; return x * x * (3 - 2 * x) }
+    private fun ease(p: Float) = if (p < 0.5f) 4 * p * p * p else 1 - (-2 * p + 2).pow(3) / 2
+    private fun actT(now: Long) {
+        aTy = 0f; aRz = 0f; aRy = 0f; aRx = 0f; aSx = 1f; aSy = 1f; aLift = 0f
+        if (act.isEmpty()) return
+        val p = ((now - actT0).toFloat() / actDur).coerceIn(0f, 1f)
+        val pi = PI.toFloat()
+        when (act) {
+            "hop" -> when {
+                p < 0.18f -> { val k = sin(p / 0.18f * pi / 2); aSy = 1 - 0.1f * k; aSx = 1 + 0.07f * k }
+                p < 0.72f -> { val k = (p - 0.18f) / 0.54f; aLift = sin(k * pi); aTy = -16 * d * aLift; aSy = 1 + 0.06f * sin(k * pi * 0.5f + pi / 2).coerceAtLeast(0f); aSx = 2 - aSy }
+                else -> { val k = (p - 0.72f) / 0.28f; val sq = sin(k * pi) * (1 - k); aSy = 1 - 0.09f * sq; aSx = 1 + 0.06f * sq }
+            }
+            "wiggle" -> aRz = sin(p * pi * 6) * 9 * (1 - p)
+            "nod" -> { aRx = sin(p * pi * 4) * 12 * (1 - p); aTy = sin(p * pi * 4).absoluteValue * 2.5f * d * (1 - p) }
+            "lookl" -> { aRy = -30 * bell(p); aRz = -3 * bell(p) }
+            "lookr" -> { aRy = 30 * bell(p); aRz = 3 * bell(p) }
+            "tiltl" -> aRz = -11 * bell(p, 0.25f)
+            "tiltr" -> aRz = 11 * bell(p, 0.25f)
+            "happy" -> { val b = sin(p * pi * 3).absoluteValue * (1 - p * 0.6f); aLift = b * 0.6f; aTy = -10 * d * b; aRz = sin(p * pi * 3) * 5 }
+            "peek" -> { val k = bell(p, 0.3f); aSx = 1 + 0.12f * k; aSy = aSx; aRx = -8 * k }
+            "yawn" -> { val k = bell(p, 0.3f); aSy = 1 + 0.08f * k; aSx = 1 - 0.04f * k; aRx = -10 * k; aRz = sin(p * pi * 2) * 3 * k }
+            "spin" -> { aRy = 360 * ease(p); aLift = sin(p * pi) * 0.5f; aTy = -8 * d * sin(p * pi) }
+        }
+    }
+
+    private fun sparkle(cv: Canvas, x: Float, y: Float, r: Float, col: Int) {
+        star.reset(); star.moveTo(x, y - r); star.quadTo(x, y, x + r, y); star.quadTo(x, y, x, y + r); star.quadTo(x, y, x - r, y); star.quadTo(x, y, x, y - r); star.close()
+        pp.color = col; cv.drawPath(star, pp)
+    }
+
     override fun onDraw(cv: Canvas) {
         val now = System.currentTimeMillis()
+        val dt = (now - last).coerceIn(0, 100) / 1000f; last = now
         st = if (Voice.playing) "speaking" else if (state == "speaking") "pause" else state
         if (st != lastState) {
             val prev = lastState; lastState = st
-            q.clear(); if (prev == "speaking") { mouth = "base"; go("base", step, 0) }
-            nextAt = 0
+            q.clear(); nextAt = 0
+            if (prev == "speaking") go(pick("closed").firstOrNull() ?: "base", step, 60)
+            if (st == "speaking" || st == "thinking") act = ""
+            if (st == "idle" || st == "listening") actAt = now + rnd(3000, 4500)
         }
+        if (act.isNotEmpty() && now - actT0 > actDur) act = ""
         if (now >= nextAt) {
             if (q.isEmpty()) plan(now)
             q.removeFirstOrNull()?.let { (f, dur) -> cur = f; nextAt = now + dur }
@@ -133,103 +189,77 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
             toon.frames[cur]?.let { bc.drawBitmap(it.bmp, it.x.toFloat(), it.y.toFloat(), src) }
         }
         val t = (now - t0) / 1000f
+        val k = 1 - exp(-dt / 0.28f)
+        val eT = if (st == "speaking") energyOf(cur) else 0f
+        energy += (eT - energy) * (1 - exp(-dt / 0.07f))
+        val tiltT = when (st) { "listening" -> sin(t * 0.9f) * 6; "thinking" -> sin(t * 0.7f) * 7; "speaking" -> sin(t * 1.6f) * (2f + style * 1.5f); else -> sin(t * 0.5f) * 1.5f }
+        val leanT = when (st) { "listening" -> 9f; "thinking" -> -7f; "speaking" -> energy * 5; else -> 0f }
+        val swayT = when (st) { "thinking" -> sin(t * 1.25f) * 16; "listening" -> sin(t * 0.6f) * 5; else -> sin(t * 0.8f) * 6 }
+        val glowT = when (st) { "listening" -> 1f; "speaking" -> 0.5f + energy * 0.5f; "thinking" -> 0.8f; else -> 0f }
+        tilt += (tiltT - tilt) * k; lean += (leanT - lean) * k; sway += (swayT - sway) * k; glow += (glowT - glow) * (1 - exp(-dt / 0.2f))
+        actT(now)
+
         val w = width.toFloat(); val h = height.toFloat()
-        val s = min(w * 0.94f / toon.w, h * 0.84f / toon.h)
+        val s = min(w * 0.88f / toon.w, h * 0.72f / toon.h)
         val dw = toon.w * s; val dh = toon.h * s
-        val cx = w / 2; val bottom = h / 2 + dh / 2
-        val bob = sin(t * 2.1f) * 3.2f * d
-        if (st == "listening" || st == "speaking") {
-            val pulse = (sin(t * 5f) + 1) / 2
-            val gr = min(w, h) * 0.49f; cv.save(); cv.scale(if (w > h) w / h else 1f, if (h > w) h / w else 1f, cx, h / 2); pp.shader = RadialGradient(cx, h / 2, gr, intArrayOf(0x668B5CF6.toInt() + ((pulse * 40).toInt() shl 24), 0x334285F4, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-            cv.drawCircle(cx, h / 2, gr, pp); pp.shader = null; cv.restore()
+        val cx = w / 2; val bottom = h / 2 + dh / 2 + 6 * d; val cy = bottom - dh / 2
+        val bob = sin(t * (if (st == "listening") 1.5f else 2.1f)) * 3f * d - energy * 3.5f * d
+        val pi = PI.toFloat()
+
+        if (glow > 0.01f) {
+            val gr = max(dw, dh) * 0.62f
+            when (st) {
+                "listening" -> {
+                    pp.style = Paint.Style.STROKE; pp.strokeWidth = 2.2f * d
+                    for (i in 0..2) {
+                        val ph = (t * 0.7f + i / 3f) % 1f
+                        pp.color = Color.argb((glow * (1 - ph) * 170).toInt(), 0x5E, 0xA8, 0xFF)
+                        cv.drawOval(RectF(cx - gr * (0.55f + 0.5f * ph), cy - gr * (0.38f + 0.35f * ph), cx + gr * (0.55f + 0.5f * ph), cy + gr * (0.38f + 0.35f * ph)), pp)
+                    }
+                    pp.style = Paint.Style.FILL
+                }
+                else -> {
+                    val c1 = if (st == "thinking") 0x8B5CF6 else 0x4285F4
+                    pp.shader = RadialGradient(cx, cy, gr, intArrayOf(((glow * 110).toInt() shl 24) or c1, ((glow * 40).toInt() shl 24) or c1, 0), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
+                    cv.drawCircle(cx, cy, gr, pp); pp.shader = null
+                }
+            }
         }
-        val sh = 1f - (bob / (3.2f * d) + 1) * 0.08f
-        pp.color = 0x33000000; cv.drawOval(RectF(cx - dw * 0.32f * sh, bottom - 4 * d, cx + dw * 0.32f * sh, bottom + 4 * d), pp)
+        val lift = aLift
+        val sh = (1f - (bob / (3f * d) + 1) * 0.05f) * (1 - lift * 0.35f)
+        pp.color = Color.argb((0x38 * (1 - lift * 0.5f)).toInt(), 0, 0, 0)
+        cv.drawOval(RectF(cx - dw * 0.3f * sh, bottom - 3.5f * d, cx + dw * 0.3f * sh, bottom + 3.5f * d), pp)
+
         cam.save()
-        val ry = sin(t * 0.8f) * (if (st == "thinking") 12f else 7f); val rx = sin(t * 0.6f) * 3f
-        cam.rotateY(ry); cam.rotateX(rx); cam.getMatrix(mx); cam.restore()
-        mx.preTranslate(-cx, -h / 2); mx.postTranslate(cx, h / 2)
-        cv.save(); cv.concat(mx)
-        val br = 1f + 0.012f * sin(t * 2.4f)
-        cv.translate(0f, bob)
-        cv.scale(1f / br, br, cx, bottom)
+        cam.rotateY(sway * 0.6f + aRy); cam.rotateX(lean + aRx + sin(t * 0.6f) * 2f); cam.getMatrix(mx); cam.restore()
+        mx.preTranslate(-cx, -cy); mx.postTranslate(cx, cy)
+        cv.save()
+        cv.translate(0f, bob + aTy)
+        cv.concat(mx)
+        cv.rotate(tilt + aRz, cx, bottom)
+        val br = 1f + 0.012f * sin(t * 2.4f) + energy * 0.02f
+        cv.scale(aSx / br, aSy * br, cx, bottom)
         cv.drawBitmap(buf, null, RectF(cx - dw / 2, bottom - dh, cx + dw / 2, bottom), bp)
         cv.restore()
-    }
-}
 
-class Seq(val w: Int, val h: Int, val fps: Int, val seqs: Map<String, List<Bitmap>>) {
-    companion object {
-        private val cache = HashMap<String, Seq>()
-        @Synchronized fun load(c: Context, id: String): Seq? {
-            cache[id]?.let { return it }
-            return try {
-                val dir = "avatars/$id"
-                val j = JSONObject(c.assets.open("$dir/anim.json").bufferedReader().readText())
-                if (j.optString("type") != "seq") return null
-                val o = BitmapFactory.Options().apply { inScaled = false }
-                val sj = j.getJSONObject("seqs"); val m = HashMap<String, List<Bitmap>>()
-                for (k in sj.keys()) { val a = sj.getJSONArray(k); m[k] = List(a.length()) { i -> c.assets.open("$dir/" + a.getString(i)).use { BitmapFactory.decodeStream(it, null, o)!! } } }
-                Seq(j.getInt("w"), j.getInt("h"), j.optInt("fps", 14), m).also { cache.clear(); cache[id] = it }
-            } catch (_: Throwable) { null }
-        }
-    }
-}
-
-class SeqView(c: Context, private val sq: Seq) : Assist.AvatarView(c) {
-    private val d = resources.displayMetrics.density
-    private val bp = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val pp = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val step = 1000L / sq.fps
-    private var seq = if (sq.seqs.containsKey("wave")) "wave" else "idle"
-    private var idx = 0; private var nextAt = 0L; private var lastSt = ""; private var st = "idle"
-    private var prev: Bitmap? = null; private var cur: Bitmap = frames(seq)[0]; private var fadeAt = 0L
-    private var actAt = System.currentTimeMillis() + 9000; private var quietSince = 0L
-    private val t0 = System.currentTimeMillis()
-    private val talks = sq.seqs.keys.filter { it.startsWith("talk") }
-
-    private fun frames(k: String) = sq.seqs[k] ?: sq.seqs["idle"] ?: sq.seqs.values.first()
-    private fun rnd(a: Long, b: Long) = a + (Math.random() * (b - a)).toLong()
-    private fun pick(now: Long): String = when (st) {
-        "speaking" -> talks.ifEmpty { listOf("idle") }.random()
-        "thinking", "pause" -> if (seq == "think" || !sq.seqs.containsKey("think")) (if (sq.seqs.containsKey("load")) "load" else "idle") else "think"
-        else -> if (st != "listening" && now > actAt) { actAt = now + rnd(8000, 15000); listOf("wave", "think").filter { sq.seqs.containsKey(it) }.randomOrNull() ?: "idle" } else "idle"
-    }
-    private fun show(b: Bitmap, now: Long) { if (b !== cur) { prev = cur; cur = b; fadeAt = now } }
-
-    override fun onDraw(cv: Canvas) {
-        val now = System.currentTimeMillis()
-        st = if (Voice.playing) "speaking" else if (state == "speaking") "pause" else state
-        if (st != lastSt) { lastSt = st; if (seq != "wave" || st == "speaking") { seq = pick(now); idx = 0; nextAt = 0 } }
-        if (now >= nextAt) {
-            var f = frames(seq)
-            val quiet = st == "speaking" && now - Voice.levelAt < 250 && Voice.level < 0.12f
-            if (quiet) { if (quietSince == 0L) quietSince = now } else quietSince = 0
-            if (quiet && now - quietSince > 160) { show(f[0], now); idx = 0 }
-            else {
-                if (idx >= f.size) { seq = pick(now); idx = 0; f = frames(seq) }
-                show(f[idx], now); idx++
+        val top = bottom - dh + aTy + bob
+        if (st == "thinking") {
+            for (i in 0..2) {
+                val a = t * 2.4f + i * 2 * pi / 3
+                val z = sin(a)
+                val r = (2.6f + 1.2f * (z + 1) / 2) * d
+                pp.color = Color.argb((150 + 90 * (z + 1) / 2).toInt(), 0xC4, 0xB5, 0xFD)
+                cv.drawCircle(cx + cos(a) * dw * 0.22f, top - 2 * d + z * 4 * d, r, pp)
             }
-            nextAt = now + step
         }
-        val t = (now - t0) / 1000f
-        val w = width.toFloat(); val h = height.toFloat()
-        val s = min(w * 0.96f / sq.w, h * 0.86f / sq.h)
-        val dw = sq.w * s; val dh = sq.h * s
-        val cx = w / 2; val bottom = h / 2 + dh / 2
-        val bob = sin(t * 2.1f) * 2.4f * d
-        if (st == "listening" || st == "speaking") {
-            val pulse = (sin(t * 5f) + 1) / 2
-            val gr = min(w, h) * 0.49f; cv.save(); cv.scale(if (w > h) w / h else 1f, if (h > w) h / w else 1f, cx, h / 2); pp.shader = RadialGradient(cx, h / 2, gr, intArrayOf(0x668B5CF6.toInt() + ((pulse * 40).toInt() shl 24), 0x334285F4, 0x00000000), floatArrayOf(0f, 0.6f, 1f), Shader.TileMode.CLAMP)
-            cv.drawCircle(cx, h / 2, gr, pp); pp.shader = null; cv.restore()
+        if (act == "happy" || act == "hop" && now - actT0 < 500) {
+            val p = ((now - actT0).toFloat() / actDur).coerceIn(0f, 1f)
+            for (i in 0..3) {
+                val a = i * 1.7f + 0.6f
+                val rr = dw * (0.42f + 0.12f * p)
+                val al = (sin(p * pi) * 230).toInt().coerceIn(0, 255)
+                sparkle(cv, cx + cos(a) * rr, cy - abs(sin(a)) * dh * 0.55f - p * 6 * d, (3f + (i % 2) * 2f) * d * (0.6f + sin(p * pi + i)), Color.argb(al, 0xFF, 0xD5, 0x4F))
+            }
         }
-        cv.save(); cv.translate(0f, bob)
-        val br = 1f + 0.01f * sin(t * 2.4f); cv.scale(1f / br, br, cx, bottom)
-        val r = RectF(cx - dw / 2, bottom - dh, cx + dw / 2, bottom)
-        val a = ((now - fadeAt).toFloat() / (step * 0.7f)).coerceIn(0f, 1f)
-        val p0 = prev
-        if (p0 != null && a < 1f) { bp.alpha = 255; cv.drawBitmap(p0, null, r, bp); bp.alpha = (255 * a).toInt() }
-        cv.drawBitmap(cur, null, r, bp); bp.alpha = 255
-        cv.restore()
     }
 }

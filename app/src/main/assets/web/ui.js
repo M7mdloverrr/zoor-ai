@@ -166,7 +166,7 @@ function liveView(m, el) {
     if (shown < target.length) raf = requestAnimationFrame(frame);
   };
   const v = {
-    stream(all, toolPending) { rmDots(); ensureSeg(); target = all; seg.t = all; if (Voice.on && Assist.on) Assist.ui('', all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220)); if (Assist.ask && !Voice.on) try { N.assistReply(all, false) } catch {} if (Voice.on && m.segs.filter(x => x.k === 'text').length === 1) { Voice.feed(all, false); $('#vText').textContent = all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220) } if (!raf) raf = requestAnimationFrame(frame); if (toolPending) v.status(t('working')) },
+    stream(all, toolPending) { rmDots(); ensureSeg(); target = all; seg.t = all; if (Assist.ask && !Voice.on) try { N.assistReply(all, false) } catch {} if (Voice.on && m.segs.filter(x => x.k === 'text').length === 1) { Voice.feed(all, false); $('#vText').textContent = all.replace(/```[\s\S]*?(```|$)/g, ' ').slice(-220) } if (!raf) raf = requestAnimationFrame(frame); if (toolPending) v.status(t('working')) },
     commitText(txt, r) {
       rmDots();
       txt = (txt || '').trim();
@@ -344,6 +344,7 @@ Z.listen('assist', async o => {
   else if (o.mode === 'tap') { if (Voice.on) $('#vMic')?.click() }
   else if (o.mode === 'close') { Assist.on = false; if (Voice.on) Voice.close() }
   else if (o.mode === 'bubbleOff') { S.bubble = false; saveS() }
+  else if (o.mode === 'avatar') { S.avatar = o.id; saveS() }
   else if (o.mode === 'askclose') { if (Assist.ask) stopGen(); Assist.ask = false }
   else if (o.mode === 'ask') {
     if (Voice.on) Voice.close();
@@ -463,7 +464,7 @@ const Voice = {
   },
   async heard(text) {
     if (!text.trim()) return Voice.listen();
-    Voice.set('thinking'); $('#vText').textContent = text; Assist.ui('', text);
+    Voice.set('thinking'); $('#vText').textContent = text;
     Voice.buf = ''; Voice.spoken = 0; Voice.pendingSpeech = 0;
     let m = null;
     try { m = await send(text, [], { voice: true }) } catch {}
@@ -492,9 +493,9 @@ function splitSentences(text, keepTail = false, minFirst = 40) {
   return out.map(s => ({ s: s.trim(), raw: s.length }));
 }
 Z.listen('stt', o => {
-  if (o.type === 'partial') { if (Voice.on) { if (Voice.phase !== 'listening') return; clearTimeout(Voice.tm); Voice.cur = o.text; $('#vText').textContent = Voice.said(); Assist.ui('', Voice.said()) } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
+  if (o.type === 'partial') { if (Voice.on) { if (Voice.phase !== 'listening') return; clearTimeout(Voice.tm); Voice.cur = o.text; $('#vText').textContent = Voice.said() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow() } }
   else if (o.type === 'begin') { if (Voice.on) clearTimeout(Voice.tm) }
-  else if (o.type === 'final') { if (Voice.on) { if (Voice.phase !== 'listening') return; Voice.acc = (Voice.acc + ' ' + o.text).trim(); Voice.cur = ''; $('#vText').textContent = Voice.said(); Assist.ui('', Voice.said()); Voice.arm(); Voice.mic() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
+  else if (o.type === 'final') { if (Voice.on) { if (Voice.phase !== 'listening') return; Voice.acc = (Voice.acc + ' ' + o.text).trim(); Voice.cur = ''; $('#vText').textContent = Voice.said(); Voice.arm(); Voice.mic() } else if (dictating) { $('#input').value = dictBase + o.text; autoGrow(); stopDictate() } }
   else if (o.type === 'rms' && Voice.on) $('#orb').style.transform = `scale(${1 + Math.max(0, Math.min(10, o.v)) / 40})`;
   else if (o.type === 'error') { if (Voice.on) { if (Voice.phase !== 'listening') return; if (Voice.cur) { Voice.acc = Voice.said(); Voice.cur = '' } if (Voice.acc) Voice.arm(); setTimeout(() => Voice.on && Voice.phase === 'listening' && Voice.mic(), 250) } else stopDictate() }
 });

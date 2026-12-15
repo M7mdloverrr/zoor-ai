@@ -47,9 +47,11 @@ object Assist {
     private fun restoreBubble() = Bubble.hidden(Bg.visible)
 
     // ================= voice avatar =================
-    private var avWin: View? = null
+    private var avWin: FrameLayout? = null
     private var avatar: AvatarView? = null
-    private var caption: TextView? = null
+    private var avLp: WindowManager.LayoutParams? = null
+    private var avX = -1; private var avY = -1
+    private var xWin: View? = null
 
     fun voice(c: Context) {
         init(c)
@@ -59,45 +61,125 @@ object Assist {
         emit(JSONObject().put("mode", "voice"))
     }
 
-    private fun showAvatar() {
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-        val cap = TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = 15f; maxLines = 4; maxWidth = dpi(300); ellipsize = android.text.TextUtils.TruncateAt.START
-            setPadding(dpi(14), dpi(10), dpi(14), dpi(10)); visibility = View.GONE
-            background = GradientDrawable().apply { cornerRadius = dp(18f); setColor(0xE6202026.toInt()) }
-        }
-        val id = labels.optString("avatar", "bridge")
+    private fun avIds(): List<String> { val have = Toon.ids(ctx); return listOf("bridge", "tower", "clippy").filter { it in have } + "classic" }
+
+    private fun makeAvatar(id: String): AvatarView {
         val toon = if (id == "classic") null else Toon.load(ctx, id)
-        val sq = if (toon == null && id != "classic") Seq.load(ctx, id) else null
-        val av = if (toon != null) ToonView(ctx, toon) else if (sq != null) SeqView(ctx, sq) else AvatarView(ctx)
-        val k = labels.optDouble("avSize", 1.0).toFloat().coerceIn(0.6f, 1.6f)
-        val aw = dpi(((if ((toon != null && toon.w > toon.h * 1.3f) || (sq != null && sq.w > sq.h * 1.3f)) 210 else 150) * k).toInt()); val ah = dpi((150 * k).toInt())
-        av.setOnClickListener { it.performHapticFeedback(1); emit(JSONObject().put("mode", "tap")) }
-        val x = TextView(ctx).apply {
-            text = "✕"; setTextColor(Color.WHITE); textSize = 14f; gravity = Gravity.CENTER
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xCC202026.toInt()) }
-            setOnClickListener { emit(JSONObject().put("mode", "close")); hideAvatar() }
-        }
-        col.addView(cap, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dpi(8) })
-        col.addView(av, LinearLayout.LayoutParams(aw, ah))
-        col.addView(x, LinearLayout.LayoutParams(dpi(34), dpi(34)).apply { topMargin = dpi(4) })
-        val lp = overlayLp(-2, -2, false).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dpi(70) }
-        try { wm.addView(col, lp) } catch (_: Throwable) { return }
-        avWin = col; avatar = av; caption = cap
-        av.scaleX = 0.3f; av.scaleY = 0.3f; av.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator()).start()
+        return if (toon != null) ToonView(ctx, toon) else AvatarView(ctx)
     }
 
+    private fun avSize(id: String): Pair<Int, Int> {
+        val k = labels.optDouble("avSize", 1.0).toFloat().coerceIn(0.6f, 1.6f)
+        val toon = if (id == "classic") null else Toon.load(ctx, id)
+        val wide = toon != null && toon.w > toon.h * 1.3f
+        return dpi(((if (wide) 220 else 160) * k).toInt()) to dpi((170 * k).toInt())
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun showAvatar() {
+        val id = labels.optString("avatar", "bridge").let { if (it in avIds()) it else "bridge" }
+        val (aw, ah) = avSize(id)
+        val root = FrameLayout(ctx)
+        val av = makeAvatar(id)
+        root.addView(av, FrameLayout.LayoutParams(aw, ah))
+        val sw = TextView(ctx).apply {
+            text = "⇄"; setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; alpha = 0.85f
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xB3202026.toInt()); setStroke(dpi(1), 0x44FFFFFF) }
+            setOnClickListener { it.performHapticFeedback(1); switchAvatar() }
+        }
+        root.addView(sw, FrameLayout.LayoutParams(dpi(28), dpi(28), Gravity.TOP or Gravity.END))
+        val dm = ctx.resources.displayMetrics
+        val lp = overlayLp(-2, -2, false).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = if (avX >= 0) avX.coerceIn(0, max(0, dm.widthPixels - aw)) else (dm.widthPixels - aw) / 2
+            y = if (avY >= 0) avY.coerceIn(0, max(0, dm.heightPixels - ah)) else dm.heightPixels - ah - dpi(120)
+        }
+        try { wm.addView(root, lp) } catch (_: Throwable) { return }
+        avWin = root; avatar = av; avLp = lp
+        attachDrag(av)
+        av.scaleX = 0.3f; av.scaleY = 0.3f; av.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator()).start()
+    }
+
+    private fun switchAvatar() {
+        val root = avWin ?: return
+        val ids = avIds(); val curId = labels.optString("avatar", "bridge")
+        val next = ids[(ids.indexOf(curId) + 1).mod(ids.size)]
+        labels.put("avatar", next)
+        ctx.getSharedPreferences("zor", Context.MODE_PRIVATE).edit().putString("avatar", next).apply()
+        emit(JSONObject().put("mode", "avatar").put("id", next))
+        val old = avatar; val st = old?.state ?: "idle"
+        old?.stop(); root.removeView(old)
+        val oldW = avSize(curId).first
+        val (aw, ah) = avSize(next)
+        avLp?.let { it.x += (oldW - aw) / 2; avX = it.x; try { wm.updateViewLayout(root, it) } catch (_: Throwable) {} }
+        val av = makeAvatar(next).apply { state = st }
+        root.addView(av, 0, FrameLayout.LayoutParams(aw, ah))
+        avatar = av; attachDrag(av)
+        av.scaleX = 0.5f; av.scaleY = 0.5f; av.animate().scaleX(1f).scaleY(1f).setDuration(280).setInterpolator(android.view.animation.OvershootInterpolator()).start()
+        Bubble.refresh()
+    }
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun attachDrag(av: View) {
+        var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false; var near = false
+        av.setOnTouchListener { v, e ->
+            val lp = avLp ?: return@setOnTouchListener false
+            val root = avWin ?: return@setOnTouchListener false
+            val dm = ctx.resources.displayMetrics
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = e.rawX; sy = e.rawY; ox = lp.x; oy = lp.y; moved = false; near = false }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - sx; val dy = e.rawY - sy
+                    if (!moved && dx * dx + dy * dy > dp(10f) * dp(10f)) { moved = true; xShow() }
+                    if (moved) {
+                        lp.x = (ox + dx.toInt()).coerceIn(-root.width / 3, dm.widthPixels - root.width * 2 / 3)
+                        lp.y = (oy + dy.toInt()).coerceIn(0, dm.heightPixels - root.height / 2)
+                        try { wm.updateViewLayout(root, lp) } catch (_: Throwable) {}
+                        val cx = lp.x + root.width / 2f; val cy = lp.y + root.height / 2f
+                        val xx = dm.widthPixels / 2f; val xy = dm.heightPixels - dp(56f) - dp(32f)
+                        val n = hypot(cx - xx, cy - xy) < dp(110f)
+                        if (n != near) { near = n; if (n) v.performHapticFeedback(0); xWin?.animate()?.scaleX(if (n) 1.35f else 1f)?.scaleY(if (n) 1.35f else 1f)?.setDuration(120)?.start() }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    xHide()
+                    if (moved) {
+                        avX = lp.x; avY = lp.y
+                        if (near && e.actionMasked == MotionEvent.ACTION_UP) { emit(JSONObject().put("mode", "close")); hideAvatar() }
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) { v.performHapticFeedback(1); emit(JSONObject().put("mode", "tap")) }
+                    near = false
+                }
+            }
+            true
+        }
+    }
+
+    private fun xShow() {
+        if (xWin != null) return
+        val s = dpi(64)
+        val t = TextView(ctx).apply {
+            text = "✕"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xDD202026.toInt()); setStroke(dpi(2), 0x66FFFFFF) }
+        }
+        val lp = WindowManager.LayoutParams(s, s, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE, PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = dpi(56)
+        }
+        try { wm.addView(t, lp); xWin = t; t.alpha = 0f; t.translationY = dp(40f); t.animate().alpha(1f).translationY(0f).setDuration(160).start() } catch (_: Throwable) {}
+    }
+
+    private fun xHide() { xWin?.let { try { wm.removeView(it) } catch (_: Throwable) {} }; xWin = null }
+
     private fun hideAvatar() {
+        xHide()
         avWin?.let { try { wm.removeView(it) } catch (_: Throwable) {} }
-        avWin = null; avatar?.stop(); avatar = null; caption = null
+        avWin = null; avatar?.stop(); avatar = null; avLp = null
         restoreBubble()
     }
 
-    fun ui(state: String, text: String) = main.post {
+    fun ui(state: String, @Suppress("UNUSED_PARAMETER") text: String) = main.post {
         if (state == "closed") { hideAvatar(); return@post }
         if (state.isNotEmpty()) avatar?.state = state
-        val c = caption ?: return@post
-        if (text.isNotBlank()) { c.text = text.trim(); c.visibility = View.VISIBLE } else if (state == "listening") c.visibility = View.GONE
     }
 
     // ================= circle to search =================
@@ -233,9 +315,18 @@ object Assist {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
         private var t = 0f
         private var blinkAt = 2.5f
-        private val anim = ValueAnimator.ofFloat(0f, 1f).apply { duration = 1000; repeatCount = ValueAnimator.INFINITE; addUpdateListener { t += 0.016f; invalidate() }; start() }
+        @Volatile private var live = true
+        private var lastNs = 0L
+        private val tick = object : Choreographer.FrameCallback {
+            override fun doFrame(ns: Long) {
+                if (!live) return
+                t += if (lastNs == 0L) 0.016f else ((ns - lastNs) / 1e9f).coerceIn(0f, 0.1f)
+                lastNs = ns; invalidate(); Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+        init { Choreographer.getInstance().postFrameCallback(tick) }
         var rms = 0f
-        fun stop() = anim.cancel()
+        fun stop() { live = false }
 
         override fun onDraw(cv: Canvas) {
             val w = width.toFloat(); val h = height.toFloat(); val cx = w / 2; val cy = h / 2
