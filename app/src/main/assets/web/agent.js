@@ -415,13 +415,13 @@ const IMG_SPACES = {
   zimage: (p, w, h, seed) => ['https://tongyi-mai-z-image-turbo.hf.space', 'generate', [p.slice(0, 900), nearRes(w, h), seed % 2147483647, 8, 3, false, []]],
   flux: (p, w, h, seed) => ['https://black-forest-labs-flux-1-schnell.hf.space', 'infer', [p.slice(0, 900), seed % 2147483647, false, Math.min(1536, w), Math.min(1536, h), 4]]
 };
-let POLLEN_BAD = 0;
+let POLLEN_BAD = 0, SPACE_BAD = 0;
 async function genImage(prompt, { w = 1024, h = 1024, seed = Math.floor(Math.random() * 1e9), onWait = () => {}, onP = () => {} } = {}) {
   if (S.imgProv === 'local' || (!isOnline() && curImgModel())) return genLocalImage(prompt, { w, h, seed, onP });
   if (!isOnline()) throw new Error(t('needOnline'));
   const P = encodeURIComponent(prompt.slice(0, 900));
   const first = { pollen: ['pollen'], hf: ['zimage', 'flux'], free: ['free'] }[S.imgProv] || [];
-  const order = [...new Set([...first, 'pollen', 'zimage', 'flux', 'free'])].filter(p => p !== 'pollen' || (K.pollinations && Date.now() - POLLEN_BAD > 6e5));
+  const order = [...new Set([...first, 'pollen', ...(K.hf ? ['zimage', 'flux', 'free'] : ['free', 'zimage', 'flux'])])].filter(p => p === 'pollen' ? K.pollinations && Date.now() - POLLEN_BAD > 6e5 : !IMG_SPACES[p] || Date.now() - SPACE_BAD > 18e5);
   const errs = [];
   for (const prov of order) {
     try {
@@ -448,9 +448,11 @@ async function genImage(prompt, { w = 1024, h = 1024, seed = Math.floor(Math.ran
         onWait(wait);
         await sleep(wait * 1000 + 500);
       }
-    } catch (e) { console.warn('img', prov, e); errs.push(prov + ' ' + e.message) }
+    } catch (e) { console.warn('img', prov, e); if (IMG_SPACES[prov] && /zerogpu|quota|runs limit/i.test(e.message)) SPACE_BAD = Date.now(); errs.push(prov + ' ' + e.message) }
   }
-  throw new Error('image service error: ' + errs.join(' · ').slice(0, 300));
+  if (curImgModel()) return genLocalImage(prompt, { w, h, seed, onP });
+  console.warn('image service error: ' + errs.join(' · '));
+  throw new Error(t('imgBusy'));
 }
 async function toolImage(a, view) {
   const step = view.step('generate_image', a.prompt);
