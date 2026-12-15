@@ -108,7 +108,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
   const ep = stopEpoch;
   for (let attempt = 0; ; attempt++) {
     const id = uid('h'); let errBody = '', seen = performance.now(), got = false; curId = id; stall = false;
-    const wd = setInterval(() => { if (!stopped && performance.now() - seen > (got ? 20000 : 25000)) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
+    const wd = setInterval(() => { if (!stopped && performance.now() - seen > (got ? 20000 : Voice.on ? 6000 : 25000)) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
     try {
       const r = await http('POST', provUrl(p), {
@@ -699,8 +699,10 @@ async function summarizeInto(chat, e) {
 }
 
 // ================= main agent turn =================
+const fastEngine = e => e && e.type === 'cloud' && e.prov.id === 'gemini' && !/lite/.test(e.model || '') ? { ...e, model: 'gemini-3.5-flash-lite' } : e;
 async function agentTurn(chat, userText, images, view) {
   let e = pickEngine(images.length > 0);
+  if (Voice.on) e = fastEngine(e);
   if (!e) throw new Error(t('errNoEngine'));
   chat.ctx = chat.ctx || [];
   const sys0 = systemPrompt(chat, e);

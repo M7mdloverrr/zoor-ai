@@ -480,7 +480,9 @@ const Voice = {
     if (!Voice.on) return;
     const clean = all.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/<think>[\s\S]*?(<\/think>|$)/g, '');
     const rest = clean.slice(Voice.spoken);
-    const parts = splitSentences(rest, !end, Voice.spoken ? 40 : 12);
+    const parts = end ? splitSentences(rest).map(s => ({ s, raw: 0 })) : splitSentences(rest, true, Voice.spoken ? 40 : 12);
+    if (end) Voice.spoken = clean.length;
+    if (!end && !Voice.spoken && !parts.length && rest.length > 45) { const i = Math.max(rest.lastIndexOf('،'), rest.lastIndexOf(','), rest.lastIndexOf('؛'), rest.lastIndexOf(';')); if (i > 20) parts.push({ s: rest.slice(0, i + 1).trim(), raw: i + 1 }) }
     for (const p of parts) { Voice.spoken += p.raw; if (p.s.trim()) { Voice.pendingSpeech++; ttsCfg(); N.ttsSpeak(uid('t'), p.s, Voice.voiceFor(p.s), S.voice.rate | 0, S.voice.engine) } }
   }
 };

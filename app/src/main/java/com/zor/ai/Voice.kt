@@ -114,7 +114,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
             val lang = if (arabic) "ar" else voice.take(2)
             var f: File? = null
             val useG = online && gKey.isNotBlank() && System.currentTimeMillis() > gCool && (engine == "gemini" || engine == "auto")
-            if (useG && System.currentTimeMillis() > gSlow) { val t0 = System.currentTimeMillis(); f = try { gemini(clean) } catch (t: Throwable) { gCool = System.currentTimeMillis() + 600_000; null }; if (f != null && System.currentTimeMillis() - t0 > 4000) gSlow = System.currentTimeMillis() + 300_000 }
+            if (useG && System.currentTimeMillis() > gSlow) { val t0 = System.currentTimeMillis(); f = try { gemini(clean) } catch (t: Throwable) { gCool = System.currentTimeMillis() + 600_000; null }; if (f != null && System.currentTimeMillis() - t0 > 3500) gSlow = System.currentTimeMillis() + 300_000 }
             if (f == null && engine != "system" && online) f = try { edge(clean, voice, rate) } catch (t: Throwable) { try { Thread.sleep(400); edge(clean, voice, rate) } catch (_: Throwable) { null } }
             if (g != gen) null else Item(g, id, f, clean, lang, rate)
         })
@@ -186,7 +186,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
     @Volatile var gVoice = "Charon"
     @Volatile private var gCool = 0L
     @Volatile private var gSlow = 0L
-    @Volatile private var gModel = "gemini-3.8-flash-tts"
+    @Volatile private var gModel = "gemini-3.8-flash-lite-tts"
     private val gHttp by lazy { OkHttpClient.Builder().callTimeout(6, TimeUnit.SECONDS).build() }
 
     private fun gemini(text: String): File {
@@ -198,7 +198,7 @@ class Voice(private val ctx: Context, private val emit: (String, JSONObject) -> 
         var pcm = ByteArray(0)
         var wav = false
         val t0 = System.currentTimeMillis()
-        for (m in listOf(gModel, "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts").distinct()) {
+        for (m in listOf(gModel, "gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts").distinct()) {
             if (System.currentTimeMillis() - t0 > 4000) break
             val req = Request.Builder().url("https://generativelanguage.googleapis.com/v1beta/models/$m:generateContent")
                 .header("x-goog-api-key", gKey)
