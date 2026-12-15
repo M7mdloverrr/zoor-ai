@@ -582,6 +582,8 @@ function boot() {
   applyLang(); applyTheme();
   chat = Chats.create(); renderChat(); refreshChip();
   if (KV.get('llmLoading', 0)) { KV.set('llmLoading', 0); S.llmSafe = Math.min(3, (S.llmSafe | 0) + 1); saveS(); setTimeout(() => toast(t('llmCrash'), 7000), 1500) }
+  const ex = N.lastExit && N.lastExit();
+  if (ex) { KV.set('lastCrash', ex); setTimeout(() => sheet([{ html: `<pre style="white-space:pre-wrap;font-size:11px;max-height:40vh;overflow:auto;padding:0 16px">${esc(ex)}</pre>` }, { i: '⧉', l: t('copy'), f: () => { N.copy(ex); toast(t('copied')) } }], t('crashTitle')), 1200) }
   N.ready();
   if (!S.onboarded) Pages.onboard();
   else if (S.autoUpd) setTimeout(() => Pages.checkUpdate(true), 4000);

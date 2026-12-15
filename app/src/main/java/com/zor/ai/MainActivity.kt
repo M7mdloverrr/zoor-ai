@@ -64,7 +64,18 @@ class MainActivity : Activity() {
         window.statusBarColor = Color.parseColor("#0d0d0f")
         window.navigationBarColor = Color.parseColor("#0d0d0f")
         val ev: (String, JSONObject) -> Unit = { e, o -> emit(e, o) }
+        val prev = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { th, ex ->
+            try { File(filesDir, "crash.txt").writeText("${th.name}: ${android.util.Log.getStackTraceString(ex)}".take(6000)) } catch (_: Throwable) {}
+            prev?.uncaughtException(th, ex)
+        }
         llm = Llm(this, ev); net = Net(this, ev); linux = Linux(this, ev); voice = Voice(this, ev); media = Media(this, ev); updater = Updater(this, ev)
+        setContentView(makeWeb())
+        handleShare(intent)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun makeWeb(): WebView {
         web = WebView(this)
         web.setBackgroundColor(Color.parseColor("#0d0d0f"))
         web.overScrollMode = View.OVER_SCROLL_NEVER
@@ -87,11 +98,37 @@ class MainActivity : Activity() {
                 if (u.startsWith("file:")) return false
                 openUrl(u); return true
             }
+            override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean {
+                getSharedPreferences("zor", MODE_PRIVATE).edit().putString("rendererGone", if (d.didCrash()) "crash" else "killed (low memory)").apply()
+                ready = false
+                (v.parent as? android.view.ViewGroup)?.removeView(v)
+                try { v.destroy() } catch (_: Throwable) {}
+                setContentView(makeWeb())
+                return true
+            }
         }
         web.addJavascriptInterface(Bridge(), "N")
-        setContentView(web)
         web.loadUrl("file:///android_asset/web/index.html")
-        handleShare(intent)
+        return web
+    }
+
+    private fun exitReport(): String {
+        val sp = getSharedPreferences("zor", MODE_PRIVATE)
+        val out = StringBuilder()
+        sp.getString("rendererGone", null)?.let { out.append("WebView renderer: $it\n"); sp.edit().remove("rendererGone").apply() }
+        if (Build.VERSION.SDK_INT >= 30) try {
+            val seen = sp.getLong("exitSeen", 0)
+            val r = getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(packageName, 0, 5)
+                .firstOrNull { it.timestamp > seen && it.processName == packageName }
+            if (r != null) {
+                sp.edit().putLong("exitSeen", r.timestamp).apply()
+                val names = mapOf(1 to "EXIT_SELF", 2 to "SIGNALED", 3 to "LOW_MEMORY", 4 to "CRASH", 5 to "CRASH_NATIVE", 6 to "ANR", 7 to "INITIALIZATION_FAILURE", 8 to "PERMISSION_CHANGE", 9 to "EXCESSIVE_RESOURCE_USAGE", 10 to "USER_REQUESTED", 11 to "USER_STOPPED", 12 to "DEPENDENCY_DIED", 13 to "OTHER", 14 to "FREEZER", 15 to "PACKAGE_STATE_CHANGE", 16 to "PACKAGE_UPDATED")
+                if (r.reason !in listOf(1, 10, 11, 15, 16)) out.append("${names[r.reason] ?: r.reason} status=${r.status} importance=${r.importance} pss=${r.pss / 1024}MB rss=${r.rss / 1024}MB\n${r.description ?: ""}\n")
+            }
+        } catch (_: Throwable) {}
+        val f = File(filesDir, "crash.txt")
+        if (f.exists()) { out.append(f.readText()); f.delete() }
+        return out.toString().trim()
     }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handleShare(i) }
@@ -266,6 +303,7 @@ class MainActivity : Activity() {
             @Suppress("DEPRECATION") startActivityForResult(Intent.createChooser(i, null), REQ_PICK)
         }
         @JavascriptInterface fun openUrl(u: String) = this@MainActivity.openUrl(u)
+        @JavascriptInterface fun lastExit(): String = exitReport()
         @JavascriptInterface fun copy(s: String) { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Zor", s)) }
         @JavascriptInterface fun share(s: String, path: String?) = runOnUiThread {
             val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, s)
