@@ -223,7 +223,7 @@ const TOOLS = [
   { name: 'list_files', g: 'files', args: 'path?', desc: 'list workspace folder', run: a => jparse(N.fsList(wsPath(a.path || '')), []).map(f => (f.dir ? '[dir] ' : '') + f.name + (f.dir ? '' : ' ' + fmtBytes(f.size))).join('\n') || '(empty)' },
   { name: 'run_linux', g: 'linux', args: 'command', desc: 'run a shell command in the zor-ai Alpine Linux (cwd /root/workspace; apk add works when online)', run: a => linuxRun(a.command) },
   { name: 'generate_image', g: 'media', net: 1, args: 'prompt, width?, height?', desc: 'create an image from a detailed English prompt', run: (a, v) => toolImage(a, v) },
-  { name: 'generate_video', g: 'media', net: 1, args: 'prompt, scenes?', desc: 'create a short cinematic video (mp4)', run: (a, v) => toolVideo(a, v) },
+  { name: 'generate_video', g: 'media', net: 1, args: 'prompt, scenes?, image?', desc: 'create a short cinematic video (mp4); pass image (workspace path) to animate an existing picture', run: (a, v) => toolVideo(a, v) },
   { name: 'build_website', g: 'files', args: 'prompt, name?, deploy?', desc: 'design a complete website and optionally deploy it live (GitHub + Vercel)', run: (a, v) => buildWebsite(a, v) },
   { name: 'deploy_project', g: 'deploy', net: 1, args: 'name', desc: 'deploy workspace/sites/<name> live and return the URL', run: (a, v) => deployProject(slugify(a.name), v).then(r => JSON.stringify(r)) },
   { name: 'github', g: 'git', net: 1, args: 'action: list_repos|create_repo|push_dir, repo?, dir?, private?, message?', desc: 'GitHub: list repos, create repo, push a workspace folder', run: a => githubTool(a) },
@@ -367,29 +367,89 @@ async function genLocalImage(prompt, { w, h, seed, onP = () => {} }) {
   });
   return rel;
 }
+const hfAuth = () => K.hf ? { Authorization: 'Bearer ' + K.hf } : {};
+const fileUrl = x => !x || typeof x !== 'object' ? '' : typeof x.url === 'string' ? x.url : Object.values(x).map(fileUrl).find(Boolean) || '';
+// call a public Hugging Face (Gradio) Space through its queue
+async function gradio(H, api, data, onP = () => {}, onWait = () => {}) {
+  const auth = hfAuth();
+  const cfg = await getJSON(H + '/config', auth);
+  if (cfg.status !== 200 || !cfg.data) throw new Error('service unavailable (' + cfg.status + ')');
+  const deps = cfg.data.dependencies || [];
+  const di = deps.findIndex(d => d.api_name === api);
+  if (di < 0) throw new Error('service changed');
+  const fn = deps[di].id ?? di, sh = Math.random().toString(36).slice(2, 12);
+  const j = await sendJSON('POST', H + '/gradio_api/queue/join', { data, fn_index: fn, session_hash: sh, event_data: null, trigger_id: null }, auth);
+  if (j.status !== 200) throw new Error('service busy (' + j.status + ')');
+  let out = null, err = null;
+  await http('GET', H + '/gradio_api/queue/data?session_hash=' + sh, { headers: auth, mode: 'sse', id: uid('h'), onLine: l => {
+    if (!l.startsWith('data:')) return;
+    const m = jparse(l.slice(5), {});
+    if (m.msg === 'estimation' && m.rank_eta > 3) onWait(Math.round(m.rank_eta));
+    else if (m.msg === 'progress' && m.progress_data && m.progress_data[0]) { const p = m.progress_data[0]; onP(p.length ? p.index / p.length : (p.progress || 0) * 0.9) }
+    else if (m.msg === 'process_completed') { if (m.success && m.output && m.output.data) out = m.output.data; else err = (m.output && m.output.error) || m.title || 'failed' }
+  } }).catch(e => { if (!out && !err) err = e.message });
+  if (!out) throw new Error(String(err || 'failed').slice(0, 200));
+  return out;
+}
+async function gUpload(H, rel) {
+  const b = 'zor' + Date.now(), name = rel.split('/').pop().replace(/[^\w.-]/g, '_');
+  const head = `--${b}\r\nContent-Disposition: form-data; name="files"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`;
+  const body = 'b64:' + btoa(head + atob(N.fsReadB64(rel) || '') + `\r\n--${b}--\r\n`);
+  const r = await http('POST', H + '/gradio_api/upload', { headers: { ...hfAuth(), 'Content-Type': 'multipart/form-data; boundary=' + b }, body });
+  const p = (jparse(r.body, []) || [])[0];
+  if (r.status !== 200 || !p) throw new Error('upload failed (' + r.status + ')');
+  return { path: p, orig_name: name, meta: { _type: 'gradio.FileData' } };
+}
+async function dlMedia(url, kind, min) {
+  const ext = (url.match(/\.(\w{3,4})(\?|$)/) || [])[1] || (kind === 'vid' ? 'mp4' : 'jpg');
+  const rel = `workspace/media/${kind}_${Date.now()}_${Math.floor(Math.random() * 1000)}.${ext}`;
+  N.fsMkdir('workspace/media');
+  const r = await http('GET', url, { headers: hfAuth(), mode: 'file:' + N.fsAbs(rel) });
+  if (r.status !== 200 || (r.size || 0) < min) { N.fsDelete(rel); throw new Error('download failed (' + r.status + ')') }
+  return rel;
+}
+const ZIMG_RES = ['1024x1024 ( 1:1 )', '1152x896 ( 9:7 )', '896x1152 ( 7:9 )', '1152x864 ( 4:3 )', '864x1152 ( 3:4 )', '1248x832 ( 3:2 )', '832x1248 ( 2:3 )', '1280x720 ( 16:9 )', '720x1280 ( 9:16 )', '1344x576 ( 21:9 )', '576x1344 ( 9:21 )'];
+const nearRes = (w, h) => ZIMG_RES.reduce((a, r) => { const [x, y] = r.split(' ')[0].split('x'); const d = Math.abs(Math.log(x / y) - Math.log(w / h)); return d < a.d ? { r, d } : a }, { r: ZIMG_RES[0], d: 9 }).r;
+const IMG_SPACES = {
+  zimage: (p, w, h, seed) => ['https://tongyi-mai-z-image-turbo.hf.space', 'generate', [p.slice(0, 900), nearRes(w, h), seed % 2147483647, 8, 3, false, []]],
+  flux: (p, w, h, seed) => ['https://black-forest-labs-flux-1-schnell.hf.space', 'infer', [p.slice(0, 900), seed % 2147483647, false, Math.min(1536, w), Math.min(1536, h), 4]]
+};
+let POLLEN_BAD = 0;
 async function genImage(prompt, { w = 1024, h = 1024, seed = Math.floor(Math.random() * 1e9), onWait = () => {}, onP = () => {} } = {}) {
   if (S.imgProv === 'local' || (!isOnline() && curImgModel())) return genLocalImage(prompt, { w, h, seed, onP });
   if (!isOnline()) throw new Error(t('needOnline'));
-  const rel = `workspace/media/img_${Date.now()}_${seed % 1000}.jpg`;
-  N.fsMkdir('workspace/media');
-  const abs = N.fsAbs(rel);
   const P = encodeURIComponent(prompt.slice(0, 900));
-  const prov = S.imgProv === 'auto' ? (K.pollinations ? 'pollen' : K.hf ? 'hf' : 'free') : S.imgProv;
-  let r, err = '';
-  for (let attempt = 0; attempt < 5; attempt++) {
-    if (prov === 'pollen' && K.pollinations) r = await http('GET', `https://gen.pollinations.ai/image/${P}?model=zimage&width=${w}&height=${h}&seed=${seed}&nologo=true`, { headers: { Authorization: 'Bearer ' + K.pollinations }, mode: 'file:' + abs });
-    else if (prov === 'hf' && K.hf) r = await http('POST', 'https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell', { headers: { Authorization: 'Bearer ' + K.hf, 'Content-Type': 'application/json', Accept: 'image/jpeg' }, body: { inputs: prompt, parameters: { width: w, height: h } }, mode: 'file:' + abs });
-    else r = await http('GET', `https://image.pollinations.ai/prompt/${P}?model=flux&width=${w}&height=${h}&seed=${seed}&nologo=true`, { mode: 'file:' + abs });
-    if (r.status === 200 && (r.size || 0) >= 2000) { IMG_LAST = Date.now(); return rel }
-    err = (N.fsRead(rel) || '').slice(0, 600);
-    N.fsDelete(rel);
-    if (![402, 429, 500, 502, 503, 504].includes(r.status)) break;
-    const wait = +((err.match(/after (\d+)\s*s/i) || [])[1]) || (8 + attempt * 8);
-    onWait(wait);
-    await sleep(wait * 1000 + 800);
+  const first = { pollen: ['pollen'], hf: ['zimage', 'flux'], free: ['free'] }[S.imgProv] || [];
+  const order = [...new Set([...first, 'pollen', 'zimage', 'flux', 'free'])].filter(p => p !== 'pollen' || (K.pollinations && Date.now() - POLLEN_BAD > 6e5));
+  const errs = [];
+  for (const prov of order) {
+    try {
+      if (IMG_SPACES[prov]) {
+        const [H, api, data] = IMG_SPACES[prov](prompt, w, h, seed);
+        const out = await gradio(H, api, data, () => {}, onWait);
+        const rel = await dlMedia(fileUrl(out[0]), 'img', 2000);
+        IMG_LAST = Date.now(); return rel;
+      }
+      const rel = `workspace/media/img_${Date.now()}_${seed % 1000}.jpg`;
+      N.fsMkdir('workspace/media');
+      const abs = N.fsAbs(rel);
+      for (let attempt = 0; attempt < (prov === 'free' ? 3 : 1); attempt++) {
+        const r = prov === 'pollen'
+          ? await http('GET', `https://gen.pollinations.ai/image/${P}?model=zimage&width=${w}&height=${h}&seed=${seed}&nologo=true`, { headers: { Authorization: 'Bearer ' + K.pollinations }, mode: 'file:' + abs })
+          : await http('GET', `https://image.pollinations.ai/prompt/${P}?model=flux&width=${w}&height=${h}&seed=${seed}&nologo=true`, { mode: 'file:' + abs });
+        if (r.status === 200 && (r.size || 0) >= 2000) { IMG_LAST = Date.now(); return rel }
+        const err = (N.fsRead(rel) || '').slice(0, 600);
+        N.fsDelete(rel);
+        if ([401, 402, 403].includes(r.status) && prov === 'pollen') POLLEN_BAD = Date.now();
+        const msg = (jparse(err, {}).error || {}).message;
+        if (prov !== 'free' || ![402, 429, 500, 502, 503, 504].includes(r.status) || attempt === 2) throw new Error(r.status + (msg ? ': ' + msg : ''));
+        const wait = Math.min(50, +((err.match(/after (\d+)\s*s/i) || [])[1]) || (6 + attempt * 6));
+        onWait(wait);
+        await sleep(wait * 1000 + 500);
+      }
+    } catch (e) { console.warn('img', prov, e); errs.push(prov + ' ' + e.message) }
   }
-  const msg = (jparse(err, {}).error || {}).message;
-  throw new Error('image service error ' + r.status + (msg ? ': ' + msg : ''));
+  throw new Error('image service error: ' + errs.join(' · ').slice(0, 300));
 }
 async function toolImage(a, view) {
   const step = view.step('generate_image', a.prompt);
@@ -399,44 +459,27 @@ async function toolImage(a, view) {
     return 'image created and shown to the user: ' + path;
   } catch (e) { step.fail(e.message); throw e }
 }
-// real text-to-video (LTX-Video on a free Hugging Face ZeroGPU Space)
+// AI video on free Hugging Face ZeroGPU Spaces: LTX-Video (text/image to video), Wan 2.2 (image to video)
 const VIDEO_SPACE = 'https://lightricks-ltx-video-distilled.hf.space';
-async function genVideoAI(prompt, onP = () => {}, onWait = () => {}) {
-  const H = VIDEO_SPACE, auth = K.hf ? { Authorization: 'Bearer ' + K.hf } : {};
-  const cfg = await getJSON(H + '/config', auth);
-  if (cfg.status !== 200 || !cfg.data) throw new Error('video service unavailable (' + cfg.status + ')');
-  const deps = cfg.data.dependencies || [];
-  const di = deps.findIndex(d => d.api_name === 'text_to_video');
-  if (di < 0) throw new Error('video service changed');
-  const fn = deps[di].id ?? di, sh = Math.random().toString(36).slice(2, 12);
-  const data = [prompt.slice(0, 900), 'worst quality, inconsistent motion, blurry, jittery, distorted, watermark, text', null, null, 480, 832, 'text-to-video', 5, 9, Math.floor(Math.random() * 4e9), true, 1, true];
-  const j = await sendJSON('POST', H + '/gradio_api/queue/join', { data, fn_index: fn, session_hash: sh, event_data: null, trigger_id: null }, auth);
-  if (j.status !== 200) throw new Error('video service busy (' + j.status + ')');
-  let result = null, err = null;
-  const sid = uid('h');
-  await http('GET', H + '/gradio_api/queue/data?session_hash=' + sh, { headers: auth, mode: 'sse', id: sid, onLine: l => {
-    if (!l.startsWith('data:')) return;
-    const m = jparse(l.slice(5), {});
-    if (m.msg === 'estimation' && m.rank_eta > 3) onWait(Math.round(m.rank_eta));
-    else if (m.msg === 'progress' && m.progress_data && m.progress_data[0]) { const p = m.progress_data[0]; onP(p.length ? p.index / p.length : (p.progress || 0) * 0.9) }
-    else if (m.msg === 'process_completed') {
-      const v = m.success && m.output && m.output.data && m.output.data[0];
-      if (v && (v.video || v).url) result = (v.video || v).url; else err = (m.output && m.output.error) || m.title || 'video failed';
-    }
-  } }).catch(e => { if (!result && !err) err = e.message });
-  if (!result) throw new Error(String(err || 'video failed').slice(0, 200));
-  const rel = `workspace/media/vid_${Date.now()}.mp4`;
-  N.fsMkdir('workspace/media');
-  const r = await http('GET', result, { headers: auth, mode: 'file:' + N.fsAbs(rel) });
-  if (r.status !== 200 || (r.size || 0) < 5000) { N.fsDelete(rel); throw new Error('video download failed (' + r.status + ')') }
-  onP(1);
-  return rel;
+const WAN_SPACE = 'https://zerogpu-aoti-wan2-2-fp8da-aoti-faster.hf.space';
+const VNEG = 'worst quality, inconsistent motion, blurry, jittery, distorted, watermark, text, static';
+async function genVideoAI(prompt, onP = () => {}, onWait = () => {}, img = null) {
+  const file = img ? await gUpload(VIDEO_SPACE, img) : null;
+  const out = await gradio(VIDEO_SPACE, img ? 'image_to_video' : 'text_to_video', [prompt.slice(0, 900), VNEG, file, null, 480, 832, img ? 'image-to-video' : 'text-to-video', 5, 9, Math.floor(Math.random() * 4e9), true, 1, true], onP, onWait);
+  const rel = await dlMedia(fileUrl(out[0]), 'vid', 5000);
+  onP(1); return rel;
+}
+async function animateImage(img, prompt, onP = () => {}, onWait = () => {}) {
+  const file = await gUpload(WAN_SPACE, img);
+  const out = await gradio(WAN_SPACE, 'generate_video', [file, (prompt || 'make this image come alive, cinematic motion, smooth animation').slice(0, 900), 6, VNEG, 3.5, 1, 1, Math.floor(Math.random() * 2e9), true], onP, onWait);
+  const rel = await dlMedia(fileUrl(out[0]), 'vid', 5000);
+  onP(1); return rel;
 }
 async function genSlideshow(prompt, scenes = 4, onP = () => {}, onWait = () => {}) {
   const shots = ['establishing wide shot', 'medium shot, motion', 'close-up detail', 'dramatic angle, cinematic lighting', 'final wide shot, golden light', 'aerial view'];
   const seed = Math.floor(Math.random() * 1e8);
   const n = Math.max(2, Math.min(6, +scenes || 4));
-  const keyed = (K.pollinations && S.imgProv !== 'free') || (K.hf && S.imgProv === 'hf');
+  const keyed = K.pollinations && Date.now() - POLLEN_BAD > 6e5 && S.imgProv !== 'free' && S.imgProv !== 'hf';
   const one = i => genImage(`${prompt}, ${shots[i]}, cinematic film still, 16:9, consistent style`, { w: 1280, h: 720, seed: seed + i, onWait: s => onWait(s) });
   let imgs = [], done = 0;
   if (keyed) imgs = await Promise.all(Array.from({ length: n }, (_, i) => one(i).then(p => { onP(++done / (n + 1)); return p })));
@@ -449,15 +492,23 @@ async function genSlideshow(prompt, scenes = 4, onP = () => {}, onWait = () => {
   });
   return out;
 }
-async function genVideo(prompt, scenes, onP, onWait) {
-  try { return { path: await genVideoAI(prompt, onP, onWait), ai: true } }
-  catch (e) { console.warn('ai video', e); onP(0); return { path: await genSlideshow(prompt, scenes || 3, onP, onWait), ai: false, why: e.message } }
+async function genVideo(prompt, scenes, onP, onWait, img = null) {
+  const why = [], tries = img
+    ? [() => animateImage(img, prompt, onP, onWait), () => genVideoAI(prompt, onP, onWait, img)]
+    : [() => genVideoAI(prompt, onP, onWait), async () => { const still = await genImage(prompt + ', cinematic film still, 16:9', { w: 1280, h: 720, onWait }); onP(0.15); return animateImage(still, prompt, p => onP(0.15 + p * 0.85), onWait) }];
+  for (const f of tries) {
+    try { return { path: await f(), ai: true } }
+    catch (e) { console.warn('ai video', e); why.push(e.message); onP(0) }
+  }
+  if (img) throw new Error('video service error: ' + why.join(' · '));
+  return { path: await genSlideshow(prompt, scenes || 3, onP, onWait), ai: false, why: why.join(' · ') };
 }
 async function toolVideo(a, view) {
   if (!isOnline()) throw new Error(t('videoOffline'));
   const step = view.step('generate_video', a.prompt);
   try {
-    const r = await genVideo(a.prompt || '', a.scenes, p => { step.progress(p); step.label('generate video · ' + Math.round(p * 100) + '%') }, s => step.label('generate video · ' + s + 's'));
+    const src = a.image && N.fsExists(a.image) ? a.image : null;
+    const r = await genVideo(a.prompt || '', a.scenes, p => { step.progress(p); step.label('generate video · ' + Math.round(p * 100) + '%') }, s => step.label('generate video · ' + s + 's'), src);
     step.ok(); view.card({ type: 'video', path: r.path, prompt: a.prompt, note: r.ai ? t('videoNote') : t('videoFallback') });
     return (r.ai ? 'video created' : 'AI video service unavailable (' + r.why + '); animated slideshow created') + ' and shown to the user: ' + r.path;
   } catch (e) { step.fail(e.message); throw e }
@@ -726,7 +777,7 @@ async function agentTurn(chat, userText, images, view) {
     return { engine: e };
   }
   // direct image/video pipeline (works even if the model ignores tools)
-  const mi = !images.length && mediaIntent(userText);
+  const mi0 = mediaIntent(userText), mi = mi0 === 'generate_video' || !images.length ? mi0 : null;
   if (mi && S.perms.media !== 'off') {
     chat.ctx.push({ role: 'user', text: userText });
     const offMsg = mi === 'generate_video' ? t('videoOffline') : t('mediaOffline');
@@ -734,7 +785,9 @@ async function agentTurn(chat, userText, images, view) {
     view.status(t('working'));
     const prompt = await mediaPrompt(userText, e, mi === 'generate_video' ? 'video' : 'image');
     view.status('');
-    const out = await runTool({ name: mi, args: { prompt } }, view);
+    let image;
+    if (images.length && mi === 'generate_video') { image = `workspace/uploads/anim_${Date.now()}.jpg`; N.fsWriteB64(image, images[0]) }
+    const out = await runTool({ name: mi, args: { prompt, image } }, view);
     if (/^(error|user denied|offline)/.test(out)) view.error(out.replace(/^error:\s*/, ''));
     chat.ctx.push({ role: 'assistant', text: `[${mi === 'generate_video' ? 'video' : 'image'} created: ${prompt}]` });
     return { engine: e };

@@ -89,7 +89,7 @@ function cardEl(c) {
     const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return; haptic();
     if (a === 'save') { const ok = N.saveToGallery(c.path, c.type === 'video' ? 'video/mp4' : 'image/jpeg'); toast(ok ? t('savedGallery') : t('failed')) }
     if (a === 'share') N.share(c.prompt || '', N.fsAbs(c.path));
-    if (a === 'vid') { $('#input').value = (c.prompt || ''); setForced('video'); sendFromInput() }
+    if (a === 'vid') send(c.prompt || t('makeVideo'), [], { forced: 'video', image: c.path })
     if (a === 'pv') Pages.preview(N.fsAbs(`workspace/sites/${c.slug}/index.html`), c.slug);
     if (a === 'open') N.openUrl(c.url || jparse(N.fsRead(`workspace/sites/${c.slug}/zor.json`), {}).url);
     if (a === 'repo') N.openUrl(jparse(N.fsRead(`workspace/sites/${c.slug}/zor.json`), {}).repo);
@@ -277,7 +277,7 @@ async function send(text, atts = [], opts = {}) {
   const mode = opts.forced || forced; setForced(null);
   try {
     if (mode === 'image') { chat.ctx = chat.ctx || []; await toolImage({ prompt: await enPrompt(text) }, curView); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[image generated]' }) }
-    else if (mode === 'video') { chat.ctx = chat.ctx || []; await toolVideo({ prompt: await enPrompt(text) }, curView); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[video generated]' }) }
+    else if (mode === 'video') { chat.ctx = chat.ctx || []; await toolVideo({ prompt: await enPrompt(text), image: opts.image || (imgs[0] && imgs[0].path) }, curView); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[video generated]' }) }
     else if (mode === 'site') { chat.ctx = chat.ctx || []; const r = jparse((await buildWebsite({ prompt: text, deploy: deployIntent(text) }, curView)).split('\n')[0], {}); if (r.url) curView.text('✅ ' + r.url); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[website built] ' + (r.url || '') }) }
     else if (mode === 'search') res = await agentTurn(chat, `${modelText}\n\n(Use web_search first.)`, imgs.map(i => i.b64), curView);
     else res = await agentTurn(chat, modelText, imgs.map(i => i.b64), curView);

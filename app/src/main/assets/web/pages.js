@@ -165,10 +165,10 @@ const Pages = window.Pages = {
       </div>
       <div class="sec">${t('providers')}</div><div class="list">
         ${PROVIDERS.filter(p => !p.nokey && !p.custom).map(p => `<div class="row" style="flex-wrap:wrap;gap:8px"><div class="lbl"><b>${p.name}</b>${K[p.key] ? ` <span class="tag acc">${t('connected')}</span>` : ''}</div><button class="btn" data-link="${p.link}">${t('getToken')}</button><div style="display:flex;gap:6px;width:100%"><input type="password" data-k="${p.key}" placeholder="${t('key')}" value="${esc(K[p.key] || '')}"><button class="btn" data-lm="${p.id}">${t('loadModels')}</button></div></div>`).join('')}
-        <div class="row" style="flex-wrap:wrap;gap:8px"><div class="lbl"><b>Hugging Face</b> <small>${t('imgProv')} (FLUX)</small></div><button class="btn" data-link="https://huggingface.co/settings/tokens">${t('getToken')}</button><input type="password" data-k="hf" placeholder="hf_…" value="${esc(K.hf || '')}"></div>
+        <div class="row" style="flex-wrap:wrap;gap:8px"><div class="lbl"><b>Hugging Face</b> <small>${t('imgProv')} (Z-Image · FLUX · Wan)</small></div><button class="btn" data-link="https://huggingface.co/settings/tokens">${t('getToken')}</button><input type="password" data-k="hf" placeholder="hf_…" value="${esc(K.hf || '')}"></div>
         <div class="row" style="flex-direction:column;align-items:stretch;gap:6px"><div class="lbl"><b>${t('custom')}</b><small>http://192.168.1.10:11434/v1 (Ollama) · LM Studio</small></div><input data-k="customUrl" placeholder="Base URL" value="${esc(K.customUrl || '')}"><input type="password" data-k="customKey" placeholder="${t('key')}" value="${esc(K.customKey || '')}"><input data-k="customModel" placeholder="${t('model')}" value="${esc(K.customModel || '')}"></div>
       </div>
-      <div class="sec">${t('imgProv')}</div><div class="list">${R.seg('imgProv', t('imgProv'), [['auto', 'Auto'], ['free', 'Free'], ['pollen', 'Pollinations'], ['hf', 'FLUX (HF)'], ['local', t('offline')]])}</div>`,
+      <div class="sec">${t('imgProv')}</div><div class="list">${R.seg('imgProv', t('imgProv'), [['auto', 'Auto'], ['free', 'Free'], ['pollen', 'Pollinations'], ['hf', 'Z-Image / FLUX'], ['local', t('offline')]])}</div>`,
       root => {
         bindRows(root);
         $$('[data-link]', root).forEach(b => b.onclick = () => N.openUrl(b.dataset.link));
