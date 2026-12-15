@@ -460,7 +460,7 @@ const Voice = {
   arm() {
     clearTimeout(Voice.tm);
     const words = Voice.said().split(' ').filter(Boolean).length;
-    Voice.tm = setTimeout(() => { if (!Voice.on || Voice.phase !== 'listening') return; const txt = Voice.said(); if (!txt) return; Voice.acc = Voice.cur = ''; N.sttStop(); Voice.heard(txt) }, words < 4 ? 1100 : 700);
+    Voice.tm = setTimeout(() => { if (!Voice.on || Voice.phase !== 'listening') return; const txt = Voice.said(); if (!txt) return; Voice.acc = Voice.cur = ''; N.sttStop(); Voice.heard(txt) }, words < 3 ? 800 : 450);
   },
   async heard(text) {
     if (!text.trim()) return Voice.listen();

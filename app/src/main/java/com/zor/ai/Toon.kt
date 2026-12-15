@@ -72,6 +72,13 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
         p.forEachIndexed { i, f -> q.addLast(f to if (i == p.lastIndex) per + hold else per) }
         if (p.isEmpty() && hold > 0) q.addLast(from to hold)
     }
+    private var lvMax = 0.2f; private var liveAt = 0L; private var lastOpen = ""; private var syl = 0; private var pauseAt = 9; private var lastPlay = 0L
+    private fun say(k: String, hold: Long) {
+        val from = q.lastOrNull()?.first ?: cur
+        val p = toon.path(from, k)
+        if (p.size >= 3 && "base" !in p.dropLast(1)) q.addLast(p[p.size / 2 - (if (p.size % 2 == 0) 1 else 0)] to 34L)
+        q.addLast(k to hold)
+    }
     private fun pick(vararg ks: String) = ks.filter { toon.has(it) }
     private fun startAct(a: String, now: Long) {
         act = a; lastAct = a; actT0 = now
@@ -95,13 +102,31 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
     private fun plan(now: Long) {
         when (st) {
             "speaking" -> {
-                if (now > styleUntil) { style = (0..2).random(); styleUntil = now + rnd(1400, 3200) }
-                val fresh = now - Voice.levelAt < 300
-                val lv = if (fresh) Voice.level else synth()
-                val ks = mouthFor(lv)
-                var n = ks.random(); if (n == cur && ks.size > 1) n = (ks - cur).random()
-                val hold = if (fresh) 30L else when (style) { 0 -> rnd(70, 140); 1 -> rnd(45, 95); else -> rnd(55, 170) }
-                go(n, 16, if (n == "closed" && lv < 0.05f) hold + rnd(60, 160) else hold)
+                if (now > styleUntil) { style = (0..2).random(); styleUntil = now + rnd(1500, 3600) }
+                val fresh = now - Voice.levelAt < 250
+                val lv = if (fresh) Voice.level else 0f
+                if (lv > lvMax) lvMax = lv else lvMax = max(0.2f, lvMax - 0.004f)
+                if (fresh && lv > 0.22f) liveAt = now
+                val live = now - liveAt < 1200
+                val shut = cur == "closed" || cur == "half" || cur == "blink"
+                if (shut) {
+                    val rel = if (live) lv / lvMax else -1f
+                    val ks = when {
+                        rel in 0f..0.18f -> pick("closed")
+                        rel in 0.18f..0.5f -> pick("oh", "half", "open")
+                        rel > 0.5f -> pick("open", "base", "wide", "oh")
+                        style == 0 -> pick("open", "open", "oh", "base")
+                        style == 1 -> pick("open", "oh", "half", "open")
+                        else -> pick("base", "wide", "open", "oh", "open")
+                    }.ifEmpty { pick("open", "base") }
+                    var n = ks.random(); if (n == lastOpen && ks.size > 1) n = (ks - lastOpen).random()
+                    if (n != "closed") lastOpen = n
+                    say(n, when (style) { 0 -> rnd(105, 165); 1 -> rnd(75, 120); else -> rnd(125, 215) })
+                } else {
+                    syl++
+                    if (syl >= pauseAt && !live) { syl = 0; pauseAt = rnd(7, 14).toInt(); say(pick("closed").firstOrNull() ?: "base", rnd(150, 240)) }
+                    else say(if (Math.random() < 0.3) pick("half", "closed").firstOrNull() ?: "base" else pick("closed").firstOrNull() ?: "base", rnd(45, 85))
+                }
             }
             "thinking" -> {
                 if (now > blinkAt && toon.has("blink")) { blinkAt = now + rnd(2600, 4800); go("blink", step, 60); go("closed", step, 0); return }
@@ -170,7 +195,8 @@ class ToonView(c: Context, private val toon: Toon) : Assist.AvatarView(c) {
     override fun onDraw(cv: Canvas) {
         val now = System.currentTimeMillis()
         val dt = (now - last).coerceIn(0, 100) / 1000f; last = now
-        st = if (Voice.playing) "speaking" else if (state == "speaking") "pause" else state
+        if (Voice.playing) lastPlay = now
+        st = if (Voice.playing || state == "speaking" && now - lastPlay < 900) "speaking" else if (state == "speaking") "pause" else state
         if (st != lastState) {
             val prev = lastState; lastState = st
             q.clear(); nextAt = 0
