@@ -113,7 +113,7 @@ const Pages = window.Pages = {
       root => {
         fmts.font = x => x + 'px'; fmts.avSize = x => Math.round(x * 100) + '%'; fmts.temp = x => (+x).toFixed(2);
         const ap = $('#asPick', root); if (ap) ap.onclick = () => N.assistSettings();
-        bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') N.llmUnload(); if (p === 'bubble') syncBubble(true); if (p === 'avatar' || p === 'avSize') syncBubble(false) });
+        bindRows(root, p => { if (['theme', 'font'].includes(p)) applyTheme(); if (p === 'theme') Pages.refresh(); if (p === 'ctx' || p === 'gpu') { S.llmSafe = 0; S.noGpu = {}; saveS(); N.llmUnload() } if (p === 'bubble') syncBubble(true); if (p === 'avatar' || p === 'avSize') syncBubble(false) });
         $('#langSeg', root).onclick = ev => { const b = ev.target.closest('button'); if (!b) return; S.lang = b.dataset.l; saveS(); applyLang(); $('#pageTitle').textContent = t('settings'); stack[stack.length - 1].title = t('settings'); Pages.refresh() };
         $('#colors', root).onclick = ev => { const b = ev.target.closest('button'); if (!b) return; S.accent = b.dataset.c; saveS(); applyTheme(); Pages.refresh() };
         $('#unload', root).onclick = () => { N.llmUnload(); toast(t('done')) };

@@ -26,6 +26,8 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
     private var convCount = -1
     @Volatile private var file = ""
     @Volatile private var backend = ""
+    @Volatile private var cfgKey = ""
+    @Volatile private var vis = false
     @Volatile private var loading = false
     @Volatile private var busy = false
     @Volatile private var stopped = false
@@ -33,7 +35,7 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
     fun state(): String = obj("file", file, "backend", backend, "loading", loading, "busy", busy, "loaded", engine != null).toString()
 
     fun load(path: String, gpu: Boolean, maxTokens: Int, vision: Boolean) = ex.execute {
-        if (engine != null && file == path) { emit("llm", obj("type", "loaded", "backend", backend, "file", file, "ms", 0)); return@execute }
+        if (engine != null && file == path && cfgKey == "$maxTokens|$gpu" && (vis || !vision)) { emit("llm", obj("type", "loaded", "backend", backend, "file", file, "vision", vis, "ms", 0)); return@execute }
         loading = true
         emit("llm", obj("type", "loading", "file", path))
         try {
@@ -48,8 +50,8 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                 e = Engine(EngineConfig(path, Backend.CPU(), if (vision) Backend.CPU() else null, null, maxTokens, if (vision) 4 else null, ctx.cacheDir.path))
                 e.initialize(); backend = "CPU"
             }
-            engine = e; file = path
-            emit("llm", obj("type", "loaded", "backend", backend, "file", path, "ms", SystemClock.elapsedRealtime() - t0))
+            engine = e; file = path; cfgKey = "$maxTokens|$gpu"; vis = vision
+            emit("llm", obj("type", "loaded", "backend", backend, "file", path, "vision", vision, "ms", SystemClock.elapsedRealtime() - t0))
         } catch (t: Throwable) {
             engine = null; file = ""
             emit("llm", obj("type", "error", "error", t.message ?: t.toString()))
@@ -61,7 +63,8 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
     fun unloadNow() {
         try { conv?.close() } catch (_: Throwable) {}
         try { engine?.close() } catch (_: Throwable) {}
-        conv = null; engine = null; file = ""; convKey = ""; convCount = -1
+        conv = null; engine = null; file = ""; cfgKey = ""; vis = false; convKey = ""; convCount = -1
+        System.gc()
     }
 
     fun stop() { stopped = true; try { conv?.cancelProcess() } catch (_: Throwable) {} }

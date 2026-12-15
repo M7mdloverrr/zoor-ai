@@ -2,7 +2,7 @@
 // ================= engine selection & generation =================
 const LANG_NAME = { ar: 'Arabic', en: 'English', de: 'German' };
 let llmState = { file: '', loading: false };
-Z.listen('llm', o => { if (o.type === 'loaded') llmState = { file: o.file, backend: o.backend }; if (o.type === 'unloaded' || o.type === 'error') llmState = { file: '' }; UI && UI.refreshChip && UI.refreshChip() });
+Z.listen('llm', o => { if (o.type === 'loaded') llmState = { file: o.file, backend: o.backend, vision: !!o.vision }; if (o.type === 'unloaded' || o.type === 'error') llmState = { file: '' }; UI && UI.refreshChip && UI.refreshChip() });
 
 function pickEngine(needVision = false) {
   const online = isOnline();
@@ -24,18 +24,19 @@ function pickEngine(needVision = false) {
 }
 const engineLabel = e => !e ? '—' : e.type === 'local' ? e.model.name : (e.prov.id === 'zor' ? t('zorCloud') : (e.model || '').split('/').pop());
 
-function loadLocal(m) {
+function loadLocal(m, vis = false, quiet = false) {
   return new Promise((res, rej) => {
-    const path = N.fsAbs(modelPath(m));
-    if (llmState.file === path) return res(llmState);
+    const path = N.fsAbs(modelPath(m)), wantV = !!m.vision && vis, gpu = !!S.gpu && (S.llmSafe | 0) < 2 && !(S.noGpu || {})[m.id];
+    if (llmState.file === path && (llmState.vision || !wantV)) return res(llmState);
     const f = o => {
-      if (o.type === 'loaded' && o.file === path) { off(); res(o) }
-      else if (o.type === 'error') { off(); rej(new Error(o.error)) }
+      if (o.type === 'loaded' && o.file === path) { off(); KV.set('llmLoading', 0); if (gpu && o.backend === 'CPU') { S.noGpu = { ...(S.noGpu || {}), [m.id]: 1 }; saveS() } res(o) }
+      else if (o.type === 'error') { off(); KV.set('llmLoading', 0); rej(new Error(o.error)) }
     };
     const off = () => { Z.handlers.llm = Z.handlers.llm.filter(x => x !== f) };
     Z.listen('llm', f);
-    UI.status(t('loading'));
-    N.llmLoad(modelPath(m), !!S.gpu, ctxOf(m), !!m.vision);
+    if (!quiet) UI.status(t('loading'));
+    KV.set('llmLoading', 1);
+    N.llmLoad(modelPath(m), gpu, ctxOf(m), wantV);
   });
 }
 
@@ -70,7 +71,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
   const t0 = performance.now();
   let out = '', first = -1, stopped = false;
   if (e.type === 'local') {
-    await loadLocal(e.model);
+    await loadLocal(e.model, images.length > 0);
     UI.status('');
     const id = uid('g');
     return await new Promise((res, rej) => {
@@ -722,7 +723,8 @@ async function githubTool(a) {
 
 // ================= context management =================
 const estTok = s => Math.ceil((s || '').length / 3.2);
-const ctxOf = m => +S.ctx ? Math.min(+S.ctx, m.ctx) : m.ctx;
+const autoCtx = () => (info().ram || 0) >= 11e9 ? 8192 : 4096;
+const ctxOf = m => Math.max(2048, Math.min(+S.ctx || autoCtx(), m.ctx) >> Math.min(2, S.llmSafe | 0));
 function ctxLimit(e) { return e && e.type === 'local' ? ctxOf(e.model) : 100000 }
 let memoBusy = false;
 async function updateMemo(chat, e) {

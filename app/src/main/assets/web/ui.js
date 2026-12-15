@@ -581,8 +581,11 @@ function boot() {
   if (!S.lang) { const l = info().lang; S.lang = ['ar', 'de', 'en'].includes(l) ? l : 'en'; saveS() }
   applyLang(); applyTheme();
   chat = Chats.create(); renderChat(); refreshChip();
+  if (KV.get('llmLoading', 0)) { KV.set('llmLoading', 0); S.llmSafe = Math.min(3, (S.llmSafe | 0) + 1); saveS(); setTimeout(() => toast(t('llmCrash'), 7000), 1500) }
   N.ready();
   if (!S.onboarded) Pages.onboard();
   else if (S.autoUpd) setTimeout(() => Pages.checkUpdate(true), 4000);
   flushPendingDeploys();
+  const lm = curLocal();
+  if (lm && (S.engine === 'local' || !isOnline())) setTimeout(() => loadLocal(lm, false, true).catch(() => {}), 2500);
 }
