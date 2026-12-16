@@ -46,16 +46,16 @@ const BALTXT = /needs about \$[\d.]+ available|complete a quest|rest of your bal
 const badProv = {}, slowModel = {};
 const sleepEp = async (ms, ep) => { const end = Date.now() + Math.max(0, ms); while (Date.now() < end && ep === stopEpoch) await sleep(Math.min(300, end - Date.now())) };
 function nextEngine(e, tried, err) {
+  const s = err && err.status;
   if (e.type === 'cloud') {
     tried.add(e.prov.id + '|' + e.model);
-    const s = err && err.status;
     if (!s || [401, 402, 403, 429].includes(s) || BAL.test((err && err.message) || '')) { tried.add(e.prov.id + '|*'); badProv[e.prov.id] = Date.now() + 600000 }
   } else tried.add('local');
   if (isOnline()) {
     const ps = PROVIDERS.filter(p => provReady(p) && !tried.has(p.id + '|*') && !(badProv[p.id] > Date.now()));
     const first = ps.filter(p => p.id === S.cloud.provider && (S.engine === 'cloud' || !p.nokey)), keyed = ps.filter(p => !p.nokey && p.id !== S.cloud.provider), free = ps.filter(p => p.nokey && !first.includes(p));
     for (const p of [...first, ...keyed, ...free]) {
-      const ms = p.custom ? [K.customModel || 'model'] : [...new Set([...(p.id === S.cloud.provider && S.cloud.model ? [S.cloud.model] : []), ...(K['models_' + p.id] || p.models)])].slice(0, 3);
+      const ms = p.custom ? [K.customModel || 'model'] : [...new Set([...(s === 408 && p.id === 'gemini' ? ['gemini-3.5-flash-lite'] : []), ...(p.id === S.cloud.provider && S.cloud.model ? [S.cloud.model] : []), ...(K['models_' + p.id] || p.models)])].slice(0, 3);
       const m = ms.find(x => !tried.has(p.id + '|' + x) && !(slowModel[p.id + '|' + x] > Date.now())) || ms.find(x => !tried.has(p.id + '|' + x));
       if (m) return { type: 'cloud', prov: p, model: m };
     }
@@ -97,34 +97,36 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
   const p = e.prov;
   const msgs = [{ role: 'system', content: system }, ...ctx.map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }))];
   msgs.push({ role: 'user', content: images.length ? [{ type: 'text', text }, ...images.map(b => ({ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,' + b } }))] : text });
-  const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' };
+  const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'x-zor-first': Voice.on ? 8000 : 20000, 'x-zor-idle': 30000 };
   const k = p.custom ? K.customKey : K[p.key];
   if (k) headers.Authorization = 'Bearer ' + k;
   let think = '', send = msgs, pend = null;
   const emit = piece => {
     if (balHit) return;
     if (pend != null) { pend += piece; if (pend.length < 24 && !pend.includes('\n')) return; piece = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (!piece) return }
-    if (first < 0) first = performance.now() - t0; out += piece;
+    if (first < 0) { first = performance.now() - t0; UI.status('') } out += piece;
+    if (out.includes('thought>')) out = out.replace(/<(\/?)thought>/g, '<$1think>');
     if (held) { if (out.length < 70 && !out.includes('\n')) return; held = false; if (BALTXT.test(out)) { balHit = true; N.httpCancel(curId); return } piece = out }
     onTok(out, piece);
   };
   let held = p.nokey || p.id === 'pollen', balHit = false, curId = '', stall = false;
   for (let attempt = 0; ; attempt++) {
-    const id = uid('h'); let errBody = '', seen = performance.now(), got = false; curId = id; stall = false;
-    const wd = setInterval(() => { if (!stopped && performance.now() - seen > (got ? 20000 : Voice.on ? 6000 : 15000)) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
+    const id = uid('h'), ts0 = performance.now(); let errBody = '', seen = ts0, got = false; curId = id; stall = false;
+    const wd = setInterval(() => { const now = performance.now(); if (!stopped && (now - seen > (got ? 20000 : Voice.on ? 6000 : 15000) || !out && now - ts0 > (Voice.on ? 10000 : 40000))) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
     try {
       const r = await http('POST', provUrl(p), {
         id, headers, mode: 'sse',
-        body: { model: e.model || p.models[0], messages: send, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'gemini' && /flash/.test(e.model || '') && !/lite/.test(e.model || '') ? { reasoning_effort: 'low' } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
+        body: { model: e.model || p.models[0], messages: send, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'gemini' && /^gemini.*flash/.test(e.model || '') ? { reasoning_effort: 'low' } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
         onLine: l => {
-          seen = performance.now(); got = true;
+          if (l.startsWith(':')) return;
           if (!l.startsWith('data:')) { errBody += l; return }
           const d = l.slice(5).trim(); if (d === '[DONE]') return;
           const j = jparse(d, null); if (!j) return;
           const dl = j.choices?.[0]?.delta || {};
           const piece = dl.content || '';
           if (dl.reasoning_content || dl.reasoning) think += dl.reasoning_content || dl.reasoning;
+          if (piece || dl.reasoning_content || dl.reasoning) { seen = performance.now(); got = true }
           if (piece) emit(piece);
         }
       });
@@ -141,6 +143,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
       break;
     } catch (err0) {
       clearInterval(wd);
+      if (/stalled/.test(err0 && err0.message || '')) stall = true;
       let err = stall ? Object.assign(new Error('timeout'), { status: 408 }) : err0;
       if (stopped || ep !== stopEpoch) { stopped = true; break }
       if (stall && !out) slowModel[p.id + '|' + e.model] = Date.now() + 600000;
@@ -148,7 +151,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
       if (pend) { out += pend; pend = null }
       if (err.status !== 402 && err.status !== 408 && netErr(err) && (attempt < (out || !nextEngine(e, new Set(tried), { status: 404 }) ? 3 : 1) && Date.now() < deadline || !isOnline())) {
         UI.status(t('netWait'));
-        if (!isOnline()) { onWait(0); await waitNet(Infinity, ep); attempt = 0 } else onWait(3 * (attempt + 1));
+        if (!isOnline()) { onWait(0); await waitNet(curLocal() ? 4000 : Infinity, ep); if (!isOnline() && curLocal()) { const r = await gen({ system, ctx, text, images, onTok, key, engine: { type: 'local', model: curLocal() }, maxTok, onWait, tried, ep }); return r } attempt = 0 } else onWait(3 * (attempt + 1));
         await sleepEp(1500 * (attempt + 1), ep);
         if (stopped || ep !== stopEpoch) { stopped = true; break }
         if (out) { send = [...msgs, { role: 'assistant', content: out }, { role: 'user', content: 'The connection dropped. Continue exactly where you stopped, mid-word if needed. Output only the rest: no repetition, no explanation.' }]; pend = '' }

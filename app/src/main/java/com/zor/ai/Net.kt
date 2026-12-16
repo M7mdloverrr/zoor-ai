@@ -26,7 +26,7 @@ class Net(private val ctx: Context, private val emit: (String, JSONObject) -> Un
     private fun build(method: String, url: String, headers: JSONObject, body: String?): Request {
         val b = Request.Builder().url(url)
         var ct = "application/json"
-        headers.keys().forEach { k -> val v = headers.getString(k); if (k.equals("content-type", true)) ct = v; b.header(k, v) }
+        headers.keys().forEach { k -> val v = headers.getString(k); if (k.startsWith("x-zor-", true)) return@forEach; if (k.equals("content-type", true)) ct = v; b.header(k, v) }
         if (!headers.has("User-Agent")) b.header("User-Agent", "ZorAI/1.0 (Android)")
         val rb = when {
             body == null -> if (method == "GET" || method == "HEAD" || method == "DELETE") null else ByteArray(0).toRequestBody(ct.toMediaTypeOrNull())
@@ -38,8 +38,17 @@ class Net(private val ctx: Context, private val emit: (String, JSONObject) -> Un
 
     /** mode: text | sse | b64 | file:<abs path> */
     fun request(id: String, method: String, url: String, headers: JSONObject, body: String?, mode: String) = thread {
+        var last = System.currentTimeMillis(); var got = false; var stalled = false; var fin = false
         try {
             val call = client.newCall(build(method, url, headers, body)); calls[id] = call
+            val firstMs = headers.optLong("x-zor-first", 0); val idleMs = headers.optLong("x-zor-idle", 0)
+            // native stall guard: JS timers are throttled when the app is in the background
+            if (firstMs > 0) thread(isDaemon = true) {
+                while (!fin) {
+                    Thread.sleep(500)
+                    if (!fin && System.currentTimeMillis() - last > (if (got) idleMs else firstMs)) { stalled = true; call.cancel(); break }
+                }
+            }
             call.execute().use { r ->
                 val st = r.code
                 val hdr = JSONObject(); r.headers.names().forEach { hdr.put(it.lowercase(), r.header(it)) }
@@ -48,7 +57,9 @@ class Net(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                         val src = r.body!!.source()
                         while (!src.exhausted()) {
                             val line = src.readUtf8Line() ?: break
-                            if (line.isNotEmpty()) emit("http", obj("id", id, "type", "line", "data", line))
+                            if (line.isEmpty()) continue
+                            if (!line.startsWith(":") && line.length > 12) { last = System.currentTimeMillis(); got = true }
+                            emit("http", obj("id", id, "type", "line", "data", line))
                         }
                         emit("http", obj("id", id, "type", "done", "status", st, "headers", hdr))
                     }
@@ -62,8 +73,8 @@ class Net(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                 }
             }
         } catch (t: Throwable) {
-            emit("http", obj("id", id, "type", "error", "error", if (cancelled.remove(id)) "cancelled" else (t.message ?: t.toString())))
-        } finally { calls.remove(id) }
+            emit("http", obj("id", id, "type", "error", "error", if (cancelled.remove(id)) "cancelled" else if (stalled) "stalled" else (t.message ?: t.toString())))
+        } finally { fin = true; calls.remove(id) }
     }
 
     fun download(id: String, url: String, dest: File, headers: JSONObject) = thread {
