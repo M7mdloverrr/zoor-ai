@@ -43,7 +43,8 @@ function loadLocal(m, vis = false, quiet = false) {
 let curGen = null; // {stop()}
 const BAL = /need a subscription|subscription (is )?required|credit balance|needs about \$[\d.]+ available|top ?up\b|complete a quest|insufficient[_ ](balance|credit|quota|funds)|out of credits|exceeded your current quota|quota exceeded|payment required|resource_exhausted/i;
 const BALTXT = /needs about \$[\d.]+ available|complete a quest|rest of your balance|pollinations account|insufficient[_ ](balance|credit|quota)|you need a subscription|out of credits/i;
-const badProv = {};
+const badProv = {}, slowModel = {};
+const sleepEp = async (ms, ep) => { const end = Date.now() + Math.max(0, ms); while (Date.now() < end && ep === stopEpoch) await sleep(Math.min(300, end - Date.now())) };
 function nextEngine(e, tried, err) {
   if (e.type === 'cloud') {
     tried.add(e.prov.id + '|' + e.model);
@@ -55,7 +56,7 @@ function nextEngine(e, tried, err) {
     const first = ps.filter(p => p.id === S.cloud.provider && (S.engine === 'cloud' || !p.nokey)), keyed = ps.filter(p => !p.nokey && p.id !== S.cloud.provider), free = ps.filter(p => p.nokey && !first.includes(p));
     for (const p of [...first, ...keyed, ...free]) {
       const ms = p.custom ? [K.customModel || 'model'] : [...new Set([...(p.id === S.cloud.provider && S.cloud.model ? [S.cloud.model] : []), ...(K['models_' + p.id] || p.models)])].slice(0, 3);
-      const m = ms.find(x => !tried.has(p.id + '|' + x));
+      const m = ms.find(x => !tried.has(p.id + '|' + x) && !(slowModel[p.id + '|' + x] > Date.now())) || ms.find(x => !tried.has(p.id + '|' + x));
       if (m) return { type: 'cloud', prov: p, model: m };
     }
   }
@@ -64,10 +65,12 @@ function nextEngine(e, tried, err) {
 }
 function stopGen() { stopEpoch++; if (curGen) curGen.stop(); }
 
-async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine, maxTok, onWait = () => {}, tried = new Set() }) {
+async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engine, maxTok, onWait = () => {}, tried = new Set(), ep = stopEpoch, deadline = Date.now() + (Voice.on ? 45000 : 100000) }) {
   let e = engine || pickEngine(images.length > 0);
   if (e && e.type === 'cloud' && badProv[e.prov.id] > Date.now()) e = nextEngine(e, tried, { status: 402 }) || e;
+  if (e && e.type === 'cloud' && slowModel[e.prov.id + '|' + e.model] > Date.now()) e = nextEngine(e, tried, { status: 408 }) || e;
   if (!e) throw new Error(t('errNoEngine'));
+  if (ep !== stopEpoch) return { text: '', ms: 0, first: -1, engine: e, stopped: true };
   const t0 = performance.now();
   let out = '', first = -1, stopped = false;
   if (e.type === 'local') {
@@ -77,7 +80,7 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     return await new Promise((res, rej) => {
       let last = performance.now();
       const wd = setInterval(() => { if (performance.now() - last > (first < 0 ? 150000 : 30000)) { clearInterval(wd); N.llmStop() } }, 2000);
-      curGen = { stop() { stopped = true; N.llmStop() } };
+      curGen = { stop() { stopped = true; N.llmStop(); clearInterval(wd); delete Z.waiters[id]; curGen = null; res({ text: out, ms: performance.now() - t0, first, engine: e, stopped: true }) } };
       Z.waiters[id] = (ev, o) => {
         if (ev === 'tok') { last = performance.now(); if (first < 0) first = last - t0; out += o.t; onTok(out, o.t) }
         else if (ev === 'llmdone') {
@@ -106,15 +109,14 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     onTok(out, piece);
   };
   let held = p.nokey || p.id === 'pollen', balHit = false, curId = '', stall = false;
-  const ep = stopEpoch;
   for (let attempt = 0; ; attempt++) {
     const id = uid('h'); let errBody = '', seen = performance.now(), got = false; curId = id; stall = false;
-    const wd = setInterval(() => { if (!stopped && performance.now() - seen > (got ? 20000 : Voice.on ? 6000 : 25000)) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
+    const wd = setInterval(() => { if (!stopped && performance.now() - seen > (got ? 20000 : Voice.on ? 6000 : 15000)) { stall = true; clearInterval(wd); N.httpCancel(id) } }, 1500);
     curGen = { stop() { stopped = true; N.httpCancel(id) } };
     try {
       const r = await http('POST', provUrl(p), {
         id, headers, mode: 'sse',
-        body: { model: e.model || p.models[0], messages: send, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
+        body: { model: e.model || p.models[0], messages: send, stream: true, temperature: +S.temp, ...(maxTok ? { max_tokens: maxTok } : {}), ...(p.id === 'gemini' && /flash/.test(e.model || '') && !/lite/.test(e.model || '') ? { reasoning_effort: 'low' } : {}), ...(p.id === 'zor' ? { referrer: 'zor-ai' } : {}) },
         onLine: l => {
           seen = performance.now(); got = true;
           if (!l.startsWith('data:')) { errBody += l; return }
@@ -131,8 +133,8 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
       if (balHit) { const er = new Error(out); er.status = 402; out = ''; throw er }
       if (held && out) { held = false; if (!BALTXT.test(out)) onTok(out, out) }
       const ra = +(((r.body || errBody).match(/retry after (\d+)\s*s/i) || [])[1]) || 0;
-      const lim = BAL.test(r.body || errBody) ? 0 : nextEngine(e, new Set(tried), { status: 404 }) ? 0 : 8;
-      if ((r.status === 429 || (r.status === 402 && ra) || r.status >= 500) && !out && !stopped && attempt < lim) { const w = ra ? ra + 1 : 3 * (attempt + 1); onWait(w); UI.status(t('working')); await sleep(w * 1000); continue }
+      const lim = BAL.test(r.body || errBody) || Date.now() > deadline ? 0 : nextEngine(e, new Set(tried), { status: 404 }) ? 0 : 3;
+      if ((r.status === 429 || (r.status === 402 && ra) || r.status >= 500) && !out && !stopped && attempt < lim) { const w = ra ? ra + 1 : 3 * (attempt + 1); onWait(w); UI.status(t('working')); await sleepEp(Math.min(w * 1000, deadline - Date.now()), ep); if (ep !== stopEpoch) { stopped = true; break } continue }
       if (r.status >= 400) { const j = jparse(r.body || errBody, {}); const er = new Error((j.error?.message || j.error || r.body || errBody || ('HTTP ' + r.status)).toString().slice(0, 300)); er.status = r.status; throw er }
       if (!stopped && !out.trim()) { const j = jparse(errBody, {}); const er = new Error(String(j.error?.message || j.message || errBody || 'empty reply').slice(0, 300)); er.status = +(errBody.match(/raw_status_code"?:\s*(\d+)/) || [])[1] || (errBody ? 400 : 204); throw er }
       if (!stopped && BALTXT.test(out.slice(0, 700))) { const er = new Error(out); er.status = 402; out = ''; throw er }
@@ -140,26 +142,27 @@ async function gen({ system, ctx, text, images = [], onTok = () => {}, key, engi
     } catch (err0) {
       clearInterval(wd);
       let err = stall ? Object.assign(new Error('timeout'), { status: 408 }) : err0;
-      if (stopped) break;
+      if (stopped || ep !== stopEpoch) { stopped = true; break }
+      if (stall && !out) slowModel[p.id + '|' + e.model] = Date.now() + 600000;
       if (balHit) { balHit = false; err = Object.assign(new Error('balance'), { status: 402 }); out = ''; pend = null }
       if (pend) { out += pend; pend = null }
-      if (err.status !== 402 && err.status !== 408 && netErr(err) && (attempt < (out || !nextEngine(e, new Set(tried), { status: 404 }) ? 6 : 1) || !isOnline())) {
+      if (err.status !== 402 && err.status !== 408 && netErr(err) && (attempt < (out || !nextEngine(e, new Set(tried), { status: 404 }) ? 3 : 1) && Date.now() < deadline || !isOnline())) {
         UI.status(t('netWait'));
         if (!isOnline()) { onWait(0); await waitNet(Infinity, ep); attempt = 0 } else onWait(3 * (attempt + 1));
-        await sleep(1500 * (attempt + 1));
-        if (stopped) break;
+        await sleepEp(1500 * (attempt + 1), ep);
+        if (stopped || ep !== stopEpoch) { stopped = true; break }
         if (out) { send = [...msgs, { role: 'assistant', content: out }, { role: 'user', content: 'The connection dropped. Continue exactly where you stopped, mid-word if needed. Output only the rest: no repetition, no explanation.' }]; pend = '' }
         continue;
       }
       curGen = null;
-      const alt = !stopped && ep === stopEpoch && nextEngine(e, tried, err);
+      const alt = !stopped && ep === stopEpoch && Date.now() < deadline && nextEngine(e, tried, err);
       if (alt) {
         UI.status(t('switching') + ' ' + engineLabel(alt));
         const base = out;
-        const r = await gen({ system, ctx: base ? [...ctx, { role: 'user', text }, { role: 'assistant', text: base }] : ctx, text: base ? 'Continue exactly where you stopped, mid-word if needed. Output only the rest: no repetition, no explanation.' : text, images, onTok: base ? (o, p) => onTok(base + o, p) : onTok, key, engine: alt, maxTok, onWait, tried });
+        const r = await gen({ system, ctx: base ? [...ctx, { role: 'user', text }, { role: 'assistant', text: base }] : ctx, text: base ? 'Continue exactly where you stopped, mid-word if needed. Output only the rest: no repetition, no explanation.' : text, images, onTok: base ? (o, p) => onTok(base + o, p) : onTok, key, engine: alt, maxTok, onWait, tried, ep, deadline });
         return { ...r, text: base + r.text, think: (think || '') + (r.think || '') };
       }
-      throw netErr(err) ? new Error(t('netDown')) : err;
+      throw netErr(err) ? new Error(t('netDown')) : err.status === 408 || Date.now() >= deadline ? new Error(t('errSlow')) : err;
     }
   }
   if (pend) { const r = pend.replace(/^\s*```[\w-]*[ \t]*\n?/, ''); pend = null; if (r) { out += r; onTok(out, r) } }
@@ -184,7 +187,7 @@ function systemPrompt(chat, e, noTools) {
   const tools = noTools || tiny || vLocal ? [] : enabledTools();
   let s = `You are ${t('appName')} (Al-Deiri), a fast private AI agent inside the "${t('appName')}" app on the user's Samsung Galaxy S26 Ultra.
 ${style}
-Reply in the language the user writes in (app language: ${L}). Use Markdown. Put code in fenced blocks with the language name. Write complete, working code.
+Reply in the language the user writes in (app language: ${L}). If the user writes in an Arabic dialect (Syrian, Levantine, Gulf, Egyptian, Iraqi…), reply in that same dialect with its everyday words, not Modern Standard Arabic; use MSA only if the user writes MSA. Use Markdown. Put code in fenced blocks with the language name. Write complete, working code.
 Today: ${d.toDateString()}. Internet: ${isOnline() ? 'online' : 'OFFLINE (only on-device tools work)'}.
 Write correct, natural, well-spelled text; in Arabic use correct spelling and grammar and never merge or break words.
 Fix problems yourself: if a TOOL_RESULT is an error, find the cause and retry with a corrected call or another approach (up to 3 times) without asking the user. Check your code and facts before answering and silently correct mistakes.`;

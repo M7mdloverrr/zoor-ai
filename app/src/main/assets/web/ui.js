@@ -275,6 +275,7 @@ async function send(text, atts = [], opts = {}) {
   const t0 = performance.now();
   let res = null;
   const mode = opts.forced || forced; setForced(null);
+  const ep0 = stopEpoch;
   try {
     if (mode === 'image') { chat.ctx = chat.ctx || []; await toolImage({ prompt: await enPrompt(text) }, curView); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[image generated]' }) }
     else if (mode === 'video') { chat.ctx = chat.ctx || []; await toolVideo({ prompt: await enPrompt(text), image: opts.image || (imgs[0] && imgs[0].path) }, curView); chat.ctx.push({ role: 'user', text }, { role: 'assistant', text: '[video generated]' }) }
@@ -283,7 +284,8 @@ async function send(text, atts = [], opts = {}) {
     else res = await agentTurn(chat, modelText, imgs.map(i => i.b64), curView);
   } catch (e0) {
     let e = e0;
-    if (!mode && !/download|حمّل|Lade|token|GitHub|Vercel/i.test(e.message || '')) {
+    if (ep0 !== stopEpoch) e = null;
+    else if (!mode && performance.now() - t0 < 30000 && !/download|حمّل|Lade|token|GitHub|Vercel/i.test(e.message || '')) {
       try { curView.status(t('fixing')); await sleep(1200); chat.ctx = (chat.ctx || []).slice(0, um.ctxStart); res = await agentTurn(chat, modelText, imgs.map(i => i.b64), curView); e = null }
       catch (e2) { e = e2 }
       try { curView.status('') } catch {}

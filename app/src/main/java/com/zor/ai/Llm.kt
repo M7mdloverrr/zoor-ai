@@ -67,13 +67,15 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
         System.gc()
     }
 
-    fun stop() { stopped = true; try { conv?.cancelProcess() } catch (_: Throwable) {} }
+    @Volatile private var curDone: CountDownLatch? = null
+    fun stop() { stopped = true; try { conv?.cancelProcess() } catch (_: Throwable) {}; curDone?.countDown() }
 
     fun chat(id: String, key: String, history: JSONArray, system: String, text: String, images: JSONArray, temp: Double) {
         stopped = false
         ex.execute {
             val e = engine
             if (e == null) { emit("llmdone", obj("id", id, "error", "no_model")); return@execute }
+            if (stopped) { emit("llmdone", obj("id", id, "error", null, "stopped", true)); return@execute }
             busy = true
             val t0 = SystemClock.elapsedRealtime()
             var chars = 0
@@ -95,10 +97,11 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                 for (i in 0 until images.length()) parts.add(Content.ImageBytes(Base64.decode(images.getString(i), Base64.DEFAULT)))
                 parts.add(Content.Text(text))
                 val done = CountDownLatch(1)
+                curDone = done
                 var err: String? = null
                 conv!!.sendMessageAsync(Contents.of(parts), object : MessageCallback {
                     override fun onMessage(message: Message) {
-                        if (stopped) return
+                        if (stopped) { try { conv?.cancelProcess() } catch (_: Throwable) {}; return }
                         val s = message.toString()
                         if (s.isEmpty()) return
                         if (firstMs < 0) firstMs = SystemClock.elapsedRealtime() - t0
@@ -114,6 +117,8 @@ class Llm(private val ctx: Context, private val emit: (String, JSONObject) -> Un
                     if (err == null && chars == 0) err = "timeout"
                     stopped = stopped || chars > 0
                 }
+                curDone = null
+                if (stopped) try { conv?.cancelProcess() } catch (_: Throwable) {}
                 convCount = history.length() + 2
                 if (stopped || err != null) convCount = -1
                 val ms = SystemClock.elapsedRealtime() - t0
